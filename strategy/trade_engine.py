@@ -139,6 +139,8 @@ class TradeEngine:
                 bos_level=bos_level,
                 atr=atr,
                 max_sl_atr=cfg.max_sl_atr,
+                min_sl_pct=cfg.min_sl_distance_pct,
+                min_sl_atr=cfg.min_sl_atr,
             )
         else:
             invalidation = find_invalidation_sell(
@@ -149,6 +151,8 @@ class TradeEngine:
                 bos_level=bos_level,
                 atr=atr,
                 max_sl_atr=cfg.max_sl_atr,
+                min_sl_pct=cfg.min_sl_distance_pct,
+                min_sl_atr=cfg.min_sl_atr,
             )
 
         if invalidation is None:

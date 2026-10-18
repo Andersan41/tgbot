@@ -13,21 +13,60 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 LOCK_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".trading_bot.lock")
 
 
+def _pid_alive(pid: int) -> bool:
+    """Жив ли процесс. На Windows os.kill(pid, 0) убивает процесс
+    (TerminateProcess), поэтому там проверяем через WinAPI."""
+    if sys.platform.startswith("win"):
+        import ctypes
+        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+        STILL_ACTIVE = 259
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+        if not handle:
+            return False
+        try:
+            code = ctypes.c_ulong()
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return False
+            return code.value == STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True  # процесс есть, но принадлежит другому пользователю
+    except OSError:
+        return False
+
+
 def acquire_lock():
-    if os.path.exists(LOCK_FILE):
-        with open(LOCK_FILE) as f:
-            old_pid = f.read().strip()
-        if old_pid.isdigit():
+    # O_EXCL: два одновременных старта не должны оба пройти проверку lock'а
+    # (раньше второй инстанс "проверял" os.kill(pid, 0) и убивал первый).
+    for _ in range(2):
+        try:
+            fd = os.open(LOCK_FILE, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            with os.fdopen(fd, "w") as f:
+                f.write(str(os.getpid()))
+            atexit.register(release_lock)
+            return
+        except FileExistsError:
             try:
-                os.kill(int(old_pid), 0)  # сигнал 0 = проверка существования процесса
-                print(f"Bot already running (PID {old_pid}). Exiting.")
-                sys.exit(1)
-            except (ProcessLookupError, OSError):
-                pass  # процесс мёртв — можно удалить lock
-        os.remove(LOCK_FILE)
-    with open(LOCK_FILE, "w") as f:
-        f.write(str(os.getpid()))
-    atexit.register(release_lock)
+                with open(LOCK_FILE) as f:
+                    old_pid = f.read().strip()
+                if old_pid.isdigit() and _pid_alive(int(old_pid)):
+                    print(f"Bot already running (PID {old_pid}). Exiting.")
+                    sys.exit(1)
+            except OSError:
+                pass
+            try:
+                os.remove(LOCK_FILE)
+            except OSError:
+                pass
+    print("Could not acquire bot lock (another instance is starting). Exiting.")
+    sys.exit(1)
 
 
 def release_lock():
@@ -88,7 +127,7 @@ async def main():
     # Создаём Telegram Application с устойчивой к сетевым ошибкам конфигурацией
     from telegram.request import HTTPXRequest
     request = HTTPXRequest(
-        connection_pool_size=8,
+        connection_pool_size=32,
         connect_timeout=30.0,
         read_timeout=30.0,
         write_timeout=30.0,
@@ -133,24 +172,52 @@ async def main():
     try:
         # Запускаем бота в режиме polling
         logger.info("Starting Telegram bot (polling mode)...")
-        await app.initialize()
-        await app.start()
 
-        # Retry polling start to handle Telegram server lingering sessions
-        for attempt in range(1, 6):
+        async def _teardown_app() -> None:
+            """Best-effort сброс Application перед повторной попыткой запуска."""
+            for stop in (
+                lambda: app.updater.stop() if app.updater else None,
+                app.stop,
+                app.shutdown,
+            ):
+                try:
+                    await stop()
+                except Exception:
+                    pass
+
+        attempt = 0
+        conflicts = 0
+        # Сетевые сбои Telegram при старте (ConnectError/TimedOut) не должны
+        # убивать бота: сканер и outcome-tracker уже запущены, ждём восстановления.
+        while True:
+            attempt += 1
             try:
+                await app.initialize()
+                await app.start()
                 await app.updater.start_polling(
                     drop_pending_updates=True,
                     allowed_updates=["message", "callback_query"],
                 )
                 break
             except Exception as e:
-                if "Conflict" in str(e) and attempt < 5:
-                    logger.warning(f"Telegram conflict on attempt {attempt}, retrying in {attempt * 5}s...")
-                    await app.updater.stop()
-                    await asyncio.sleep(attempt * 5)
+                await _teardown_app()
+                err = str(e)
+                if "Unauthorized" in err or "InvalidToken" in err:
+                    raise  # плохой токен — повторные бессмысленны
+                if "Conflict" in err:
+                    conflicts += 1
+                    if conflicts >= 5:
+                        raise
+                    delay = min(conflicts * 5, 60)
+                    logger.warning(
+                        f"Telegram conflict on attempt {conflicts}, retrying in {delay}s..."
+                    )
                 else:
-                    raise
+                    delay = min(5 * attempt, 60)
+                    logger.warning(
+                        f"Telegram startup failed (attempt {attempt}): {e} — retrying in {delay}s"
+                    )
+                await asyncio.sleep(delay)
 
         logger.info("✅ Bot is running. Press Ctrl+C to stop.")
 
@@ -170,11 +237,14 @@ async def main():
         await context_fetcher.close()
         if web_runner:
             await web_runner.cleanup()
-        if app.updater and app.updater.running:
-            await app.updater.stop()
-        if app.running:
-            await app.stop()
-        await app.shutdown()
+        try:
+            if app.updater and app.updater.running:
+                await app.updater.stop()
+            if app.running:
+                await app.stop()
+            await app.shutdown()
+        except Exception as e:
+            logger.warning(f"Telegram teardown error: {e}")
         release_lock()
         logger.info("Bot stopped.")
 

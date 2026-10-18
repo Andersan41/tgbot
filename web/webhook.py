@@ -160,7 +160,7 @@ async def process_webhook_signal(payload: WebhookPayload) -> dict:
         from liquidity.candle_quality import analyze_last_candle
         from market_structure.structure import analyze_structure
         from risk.engine import risk_engine, PortfolioState
-        from strategy.signal_engine import SignalType, SignalResult, _calculate_sl_tp
+        from strategy.signal_engine import SignalType, SignalResult, _calculate_sl_tp, compute_tp1
         from storage.database import db
 
         # Fetch OHLCV data
@@ -210,6 +210,7 @@ async def process_webhook_signal(payload: WebhookPayload) -> dict:
             candle_quality=candle_quality,
             current_price=ind.close,
             atr=ind.atr if ind.atr else 0.0,
+            df=_df_clean,
         )
 
         if not setup.detected:
@@ -298,6 +299,7 @@ async def process_webhook_signal(payload: WebhookPayload) -> dict:
             entry_price=entry_price,
             sl=risk_decision.sl_price,
             tp=risk_decision.tp_price,
+            tp1=compute_tp1(entry_price, risk_decision.tp_price),
             reasons=reasons,
             score=setup.components_count,
             _sl_source=sl_source,
@@ -313,6 +315,7 @@ async def process_webhook_signal(payload: WebhookPayload) -> dict:
             close_price=entry_price,
             sl=result.sl,
             tp=result.tp,
+            tp1=result.tp1,
             score=result.score,
             reasons=result.reasons,
             confirmed=False,
@@ -340,6 +343,7 @@ async def process_webhook_signal(payload: WebhookPayload) -> dict:
             "entry": entry_price,
             "sl": result.sl,
             "tp": result.tp,
+            "tp1": result.tp1,
             "risk_pct": risk_decision.risk_pct,
         }
 

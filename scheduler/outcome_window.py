@@ -10,9 +10,16 @@ def as_utc(value):
     return value.astimezone(timezone.utc)
 
 
-def first_touch(signal, bars, created_at, now, current_price):
-    """Virtual fills; SL first only when both barriers share one minute."""
+def first_touch(signal, bars, created_at, now, current_price, sl=None, tp=None):
+    """Virtual fills; SL first only when both barriers share one minute.
+
+    sl/tp переопределяют барьеры: outcome_tracker передаёт TP1 до частичной
+    фиксации и безубыток (entry) после неё. Без аргументов — старое поведение
+    (полный TP / исходный SL).
+    """
     created_at, now = as_utc(created_at), as_utc(now)
+    sl = signal.sl if sl is None else sl
+    tp = signal.tp if tp is None else tp
     observations = []
     for opened, row in bars:
         opened = as_utc(opened)
@@ -25,9 +32,9 @@ def first_touch(signal, bars, created_at, now, current_price):
         if not all(isfinite(x) and x > 0 for x in (high, low)):
             raise ValueError("invalid outcome observation")
         if signal.signal_type == "BUY":
-            hit_sl, hit_tp = low <= signal.sl, high >= signal.tp
+            hit_sl, hit_tp = low <= sl, high >= tp
         else:
-            hit_sl, hit_tp = high >= signal.sl, low <= signal.tp
+            hit_sl, hit_tp = high >= sl, low <= tp
         if hit_sl or hit_tp:
             return bool(hit_tp and not hit_sl), bool(hit_sl), high, low
     return False, False, current_price, current_price

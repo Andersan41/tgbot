@@ -162,6 +162,10 @@ class TradingConfig:
     max_sl_distance_pct: float = float(os.getenv("MAX_SL_DISTANCE_PCT", "10.0"))
     # Максимальное расстояние SL в ATR (если structural SL шире — используется ATR-based SL)
     max_sl_atr: float = float(os.getenv("MAX_SL_ATR", "3.0"))
+    # Минимальное расстояние SL в ATR — структурный уровень (OB/swing/BOS) ближе
+    # этого порога отбраковывается (следующий уровень или отказ плана).
+    # 0 = выключено. Действует вместе с min_sl_distance_pct (берётся максимум).
+    min_sl_atr: float = float(os.getenv("MIN_SL_ATR", "1.0"))
     # Минимальный R:R для финализации сигнала
     min_rr_threshold: float = float(os.getenv("MIN_RR_THRESHOLD", "1.5"))
     # Верхняя граница R:R выбранной цели (0 = без ограничения). Цель дальше
@@ -177,6 +181,15 @@ class TradingConfig:
     exchange_fee_pct: float = float(os.getenv("EXCHANGE_FEE_PCT", "0.05"))
     # Проскальзывание (% от цены) — 0.05% по умолчанию
     slippage_pct: float = float(os.getenv("SLIPPAGE_PCT", "0.05"))
+
+    # ─── Partial TP (двухступенчатый тейк) ─────────────────────────────
+    # TP1 = partial_tp_level дистанции entry→TP: фиксируется partial_tp_share
+    # позиции, стоп переносится в безубыток (entry). Остаток идёт в TP2 (= TP).
+    partial_tp_enabled: bool = os.getenv("PARTIAL_TP_ENABLED", "true").lower() == "true"
+    # Где стоит TP1: 0.5 = 50% пути от entry до TP
+    partial_tp_level: float = float(os.getenv("PARTIAL_TP_LEVEL", "0.5"))
+    # Какую долю позиции фиксировать на TP1: 0.5 = 50%
+    partial_tp_share: float = float(os.getenv("PARTIAL_TP_SHARE", "0.5"))
 
     # ─── Supertrend ──────────────────────────────────────────────────────
     # Период Supertrend
@@ -630,6 +643,12 @@ class PatternEngineConfig:
     # Maximum sweep age in bars for continuation setups. Sweep must occur before BOS
     # and within this window. Higher values catch older sweeps.
     max_sweep_age_bars: int = int(os.getenv("PATTERN_MAX_SWEEP_AGE_BARS", "40"))
+    # Maximum age (bars) of the last BOS for continuation setups. The BOS only
+    # becomes visible post-factum (fractal confirmation +5 bars), so age = bars
+    # from the BOS candle (swing peak) to the last bar of the analysed df.
+    # Entering on a stale BOS = entering at the tail of an old impulse.
+    # 0 = disabled. Measured on the pattern engine's own timeframe.
+    max_bos_age_bars: int = int(os.getenv("PATTERN_MAX_BOS_AGE_BARS", "10"))
     # Enable POI-based entry: if price is in OB/FVG zone aligned with trend,
     # enter without requiring BOS+sweep (like other ICT bots).
     poi_entry_enabled: bool = os.getenv("PATTERN_POI_ENTRY_ENABLED", "true").lower() == "true"
@@ -1093,9 +1112,15 @@ def build_config_snapshot() -> str:
         "max_active_signals_per_symbol": config.max_active_signals_per_symbol,
         "primary_timeframes": config.trading.primary_timeframes,
         "max_sl_atr": config.trading.max_sl_atr,
+        "min_sl_distance_pct": config.trading.min_sl_distance_pct,
+        "min_sl_atr": config.trading.min_sl_atr,
         "max_tp_rr": config.trading.max_tp_rr,
+        "partial_tp_enabled": config.trading.partial_tp_enabled,
+        "partial_tp_level": config.trading.partial_tp_level,
+        "partial_tp_share": config.trading.partial_tp_share,
         "symbol_overrides": config.trading.symbol_overrides,
         "max_sweep_age_bars": config.pattern_engine.max_sweep_age_bars,
+        "max_bos_age_bars": config.pattern_engine.max_bos_age_bars,
         "max_fvg_age_candles": config.pattern_engine.max_fvg_age_candles,
         "poi_entry_enabled": config.pattern_engine.poi_entry_enabled,
         "poi_min_quality": config.pattern_engine.poi_min_quality,

@@ -53,7 +53,7 @@ _symbol_tracker_lock = asyncio.Lock()
 async def _send_close_notification(
     signal, status: str, current_price: float, net_pnl: float
 ) -> None:
-    """Отправить уведомление в Telegram о закрытии сделки (TP/SL/TTL)."""
+    """Отправить уведомление в Telegram о закрытии сделки (TP/SL/BE/TTL)."""
     if not config.telegram.channel_id:
         return
     try:
@@ -65,6 +65,8 @@ async def _send_close_notification(
             emoji, action = "✅", "Тейк Профит"
         elif status == "HIT_SL":
             emoji, action = "🛑", "Стоп Лосс"
+        elif status == "HIT_BE":
+            emoji, action = "🟢", "Безубыток (после частичной фиксации)"
         else:  # EXPIRED
             emoji, action = "⌛", "Сделка закрыта по TTL"
         pnl_sign = "+" if net_pnl >= 0 else ""
@@ -86,6 +88,41 @@ async def _send_close_notification(
         logger.info(f"Close notification sent: {signal.symbol} {status}")
     except Exception as e:
         logger.warning(f"Failed to send close notification: {e}")
+
+
+async def _send_partial_notification(
+    signal, tp1_price: float, partial_pnl: float, entry_price: float
+) -> None:
+    """TP1 достигнут: 50% зафиксированы, стоп переносится в безубыток."""
+    if not config.telegram.channel_id:
+        return
+    try:
+        from bot.notifier import get_bot
+        from telegram.constants import ParseMode
+
+        bot = get_bot()
+        share_pct = int(round(config.trading.partial_tp_share * 100))
+        remain_pct = 100 - share_pct
+        pnl_sign = "+" if partial_pnl >= 0 else ""
+
+        text = (
+            f"🟡 <b>Частичная фиксация {share_pct}%</b>\n\n"
+            f"📊 {html.escape(signal.signal_type)} {html.escape(signal.symbol)} {html.escape(signal.timeframe)}\n"
+            f"💰 Entry: <code>{entry_price}</code>\n"
+            f"🎯 TP1 достигнут: <code>{tp1_price}</code>\n"
+            f"📈 Закрыто {share_pct}%: PnL <b>{pnl_sign}{partial_pnl:.2f}%</b>\n"
+            f"📍 Стоп перенесён в безубыток: <code>{entry_price}</code>\n"
+            f"🎯 Остаётся {remain_pct}% → TP2: <code>{signal.tp}</code>"
+        )
+
+        await bot.send_message(
+            chat_id=config.telegram.channel_id,
+            text=text,
+            parse_mode=ParseMode.HTML,
+        )
+        logger.info(f"Partial TP notification sent: {signal.symbol} at {tp1_price}")
+    except Exception as e:
+        logger.warning(f"Failed to send partial notification: {e}")
 
 
 def _calculate_net_pnl(
@@ -126,6 +163,40 @@ def _calculate_net_pnl(
 
     net_pnl = gross_pnl - round_trip_cost_pct - funding_cost_pct
     return gross_pnl, net_pnl
+
+
+def _combined_pnl(
+    signal,
+    outcome,
+    exit_price: float,
+    partial_share: float,
+    resolved_at: datetime,
+    created_at: datetime,
+) -> tuple[float, float]:
+    """(gross, net) по всей позиции: доля, зафиксированная на TP1, + остаток.
+
+    До частичной фиксации (partial_at is None) — ровно то же, что
+    _calculate_net_pnl для полной позиции.
+    """
+    # partial_at приходит из SQLite как naive — нормализуем к aware UTC.
+    resolved_at = resolved_at if resolved_at.tzinfo else resolved_at.replace(tzinfo=timezone.utc)
+    created_at = created_at if created_at.tzinfo else created_at.replace(tzinfo=timezone.utc)
+    gross_rem, net_rem = _calculate_net_pnl(
+        signal.signal_type, signal.close_price, exit_price, created_at, resolved_at,
+    )
+    if outcome.partial_at is None or outcome.partial_price is None:
+        return gross_rem, net_rem
+    partial_at = outcome.partial_at
+    if partial_at.tzinfo is None:
+        partial_at = partial_at.replace(tzinfo=timezone.utc)
+    gross_fix, _ = _calculate_net_pnl(
+        signal.signal_type, signal.close_price, outcome.partial_price,
+        created_at, partial_at,
+    )
+    return (
+        gross_fix * partial_share + gross_rem * (1.0 - partial_share),
+        (outcome.partial_pnl_pct or 0.0) + net_rem * (1.0 - partial_share),
+    )
 
 
 def _calculate_excursion(
@@ -190,10 +261,31 @@ async def check_open_outcomes() -> None:
 
         hit_tp = hit_sl = False
         candle_high = candle_low = float(current_price)
+
+        # Partial TP: до TP1 целевой барьер — TP1, после TP1 стоп перенесён
+        # в безубыток (entry), цель — TP2 (= signal.tp).
+        partial_done = outcome.partial_at is not None
+        entry_price = signal.close_price
+        partial_share = (
+            outcome.partial_share if outcome.partial_share is not None
+            else config.trading.partial_tp_share
+        )
+        if partial_done:
+            eff_sl, eff_tp = entry_price, signal.tp
+        else:
+            eff_sl = signal.sl
+            eff_tp = signal.tp1 if signal.tp1 is not None else signal.tp
+
+        if eff_sl is None or eff_tp is None:
+            # Нет полного набора барьеров — исход не оцениваем, ждём TTL.
+            await db.touch_outcome_checked(outcome.id, checked_at=now)
+            continue
+
         try:
             bars = await load_outcome_window(exchange_client, signal, outcome, now)
             hit_tp, hit_sl, candle_high, candle_low = first_touch(
                 signal, bars, signal.created_at, now, float(current_price),
+                sl=eff_sl, tp=eff_tp,
             )
             _window_failures.pop(outcome.id, None)
         except (ValueError, TypeError, OverflowError) as exc:
@@ -211,10 +303,31 @@ async def check_open_outcomes() -> None:
             await db.touch_outcome_checked(outcome.id, checked_at=now)
             price = float(current_price)
             if signal.signal_type == "BUY":
-                hit_tp, hit_sl = price >= signal.tp, price <= signal.sl
+                hit_tp, hit_sl = price >= eff_tp, price <= eff_sl
             else:
-                hit_tp, hit_sl = price <= signal.tp, price >= signal.sl
+                hit_tp, hit_sl = price <= eff_tp, price >= eff_sl
             candle_high = candle_low = price
+
+        if not partial_done and not is_expired and hit_tp and signal.tp1 is not None:
+            # ── TP1 достигнут: фиксируем долю, стоп → безубыток ──
+            fill_price = signal.tp1 if (
+                (signal.signal_type == "BUY" and candle_high >= signal.tp1) or
+                (signal.signal_type == "SELL" and candle_low <= signal.tp1)
+            ) else float(current_price)
+            _, leg_net = _calculate_net_pnl(
+                signal.signal_type, entry_price, fill_price, created_naive, now,
+            )
+            partial_pnl = leg_net * partial_share
+            await db.record_partial(
+                outcome.id, fill_price, partial_pnl, partial_share, checked_at=now,
+            )
+            logger.info(
+                f"Partial TP: {signal.symbol} {signal.signal_type} -> fixed "
+                f"{partial_share:.0%} at {fill_price} net={partial_pnl:+.2f}% "
+                f"(entry={entry_price}, SL -> breakeven {entry_price}, TP2={signal.tp})"
+            )
+            await _send_partial_notification(signal, fill_price, partial_pnl, entry_price)
+            continue
 
         if hit_tp:
             # Use TP price as close if candle hit it (better fill estimate)
@@ -222,9 +335,8 @@ async def check_open_outcomes() -> None:
                 (signal.signal_type == "BUY" and candle_high >= signal.tp) or
                 (signal.signal_type == "SELL" and candle_low <= signal.tp)
             ) else current_price
-            gross_pnl, net_pnl = _calculate_net_pnl(
-                signal.signal_type, signal.close_price, close_price,
-                signal.created_at.replace(tzinfo=timezone.utc), now,
+            gross_pnl, net_pnl = _combined_pnl(
+                signal, outcome, close_price, partial_share, now, created_naive,
             )
             # Calculate MFE/MAE using entry price and candle extremes
             mfe_pct, mae_pct = _calculate_excursion(
@@ -257,23 +369,28 @@ async def check_open_outcomes() -> None:
             )
             await _send_close_notification(signal, "HIT_TP", close_price, net_pnl)
         elif hit_sl:
-            # Use SL price as close if candle hit it (better fill estimate)
-            close_price = signal.sl if (
-                (signal.signal_type == "BUY" and candle_low <= signal.sl) or
-                (signal.signal_type == "SELL" and candle_high >= signal.sl)
-            ) else current_price
-            gross_pnl, net_pnl = _calculate_net_pnl(
-                signal.signal_type, signal.close_price, close_price,
-                signal.created_at.replace(tzinfo=timezone.utc), now,
+            if partial_done:
+                # Стоп перенесён в безубыток после TP1 — закрываем по entry.
+                status = "HIT_BE"
+                close_price = entry_price
+            else:
+                status = "HIT_SL"
+                # Use SL price as close if candle hit it (better fill estimate)
+                close_price = signal.sl if (
+                    (signal.signal_type == "BUY" and candle_low <= signal.sl) or
+                    (signal.signal_type == "SELL" and candle_high >= signal.sl)
+                ) else current_price
+            gross_pnl, net_pnl = _combined_pnl(
+                signal, outcome, close_price, partial_share, now, created_naive,
             )
             # Calculate MFE/MAE using entry price and candle extremes
             mfe_pct, mae_pct = _calculate_excursion(
                 signal.signal_type, signal.close_price, candle_high, candle_low,
             )
-            await db.close_outcome(outcome.id, "HIT_SL", close_price, net_pnl)
+            await db.close_outcome(outcome.id, status, close_price, net_pnl)
             await db.update_signal_excursion(signal.id, mfe_pct, mae_pct)
             try:
-                await db.update_candidate_outcome_by_signal(signal.id, "HIT_SL", net_pnl)
+                await db.update_candidate_outcome_by_signal(signal.id, status, net_pnl)
             except Exception:
                 pass
             try:
@@ -285,22 +402,22 @@ async def check_open_outcomes() -> None:
                     )
                     trace_row = result.scalar_one_or_none()
                     if trace_row:
-                        trace_row.outcome = "HIT_SL"
+                        trace_row.outcome = status
                         trace_row.pnl_pct = net_pnl
                         await session.commit()
             except Exception:
                 pass
             logger.info(
-                f"Outcome RESOLVED: {signal.symbol} {signal.signal_type} -> HIT_SL "
-                f"at {current_price} gross={gross_pnl:+.2f}% net={net_pnl:+.2f}% "
-                f"(entry={signal.close_price}, SL={signal.sl}, TP={signal.tp})"
+                f"Outcome RESOLVED: {signal.symbol} {signal.signal_type} -> {status} "
+                f"at {close_price} gross={gross_pnl:+.2f}% net={net_pnl:+.2f}% "
+                f"(entry={signal.close_price}, SL={signal.sl}, TP={signal.tp}, "
+                f"partial={outcome.partial_at is not None})"
             )
-            await _send_close_notification(signal, "HIT_SL", close_price, net_pnl)
+            await _send_close_notification(signal, status, close_price, net_pnl)
         elif is_expired:
             close_price = float(current_price)
-            gross_pnl, net_pnl = _calculate_net_pnl(
-                signal.signal_type, signal.close_price, close_price,
-                created_naive, now,
+            gross_pnl, net_pnl = _combined_pnl(
+                signal, outcome, close_price, partial_share, now, created_naive,
             )
             mfe_pct, mae_pct = _calculate_excursion(
                 signal.signal_type, signal.close_price, candle_high, candle_low,

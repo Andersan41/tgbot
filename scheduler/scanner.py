@@ -12,7 +12,7 @@ from loguru import logger
 from config.settings import config, get_active_symbols, VERSION, build_config_snapshot
 from data.exchange_client import exchange_client
 from indicators.engine import IndicatorValues
-from strategy.signal_engine import SignalResult, SignalType
+from strategy.signal_engine import SignalResult, SignalType, compute_tp1
 from strategy.signal_evaluator import (
     estimate_p_tp,
     apply_symbol_overrides,
@@ -1037,6 +1037,7 @@ async def scan_symbol_v2(symbol: str, timeframe: str, notify_callback, blocked_c
             entry_price=entry_price,
             sl=risk_decision.sl_price,
             tp=risk_decision.tp_price,
+            tp1=compute_tp1(_close_for_signal, risk_decision.tp_price),
             reasons=reasons,
             score=setup.components_count,
             _has_trigger=setup.has_trigger,
@@ -1121,6 +1122,7 @@ async def scan_symbol_v2(symbol: str, timeframe: str, notify_callback, blocked_c
             close_price=result.close,
             sl=result.sl,
             tp=result.tp,
+            tp1=result.tp1,
             score=result.score,
             reasons=result.reasons,
             confirmed=False,

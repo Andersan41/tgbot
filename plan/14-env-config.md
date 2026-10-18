@@ -79,10 +79,14 @@ MARKET_TYPE=swap
 | `ATR_MULTIPLIER_SL/TP` | `1.5/3.0` |
 | `MIN_RR_THRESHOLD` | `1.5` |
 | `MAX_TP_RR` | `6.0` | верхняя граница RR цели (0 = без ограничения) |
+| `MIN_SL_ATR` | `1.0` | пол дистанции SL в ATR для структурных уровней (OB/swing/BOS) и ATR-fallback в `invalidation.py`; floor = max(`MIN_SL_DISTANCE_PCT`%, `MIN_SL_ATR`×ATR). Уровень ближе floor → берётся следующий, ничего не подошло → отказ плана. `sweep_extreme` — свой старый floor `min_distance_pct=0.5` |
 | `CANDLES_LIMIT` | `200` |
 | `SYMBOL_OVERRIDES` | `{}` (JSON) |
 | `SIGNAL_COOLDOWN_MINUTES` | `45` |
 | `SIGNAL_COOLDOWN_TF_MULTIPLIER` | `2.0` |
+| `PARTIAL_TP_ENABLED` | `true` | false = один TP (сигналы с `tp1=NULL` работают и так) |
+| `PARTIAL_TP_LEVEL` | `0.5` | TP1 на 50% дистанции entry→TP (кламп 0.05–0.95) |
+| `PARTIAL_TP_SHARE` | `0.5` | доля позиции, фиксируемая на TP1 |
 
 ## Риск (RiskConfig / RiskEngineConfig)
 
@@ -112,6 +116,7 @@ MARKET_TYPE=swap
 | `MTF_REQUIRED_ALIGNMENT` | `2` |
 | `TP_PATH_ENABLED` | `false` |
 | `STRUCTURE_LOOKBACK` | `50` |
+| `PATTERN_MAX_BOS_AGE_BARS` | `10` | макс возраст последнего BOS (бары) для continuation в `PatternEngineConfig`; возраст считается от вершины свинга (виден только после фрактального подтверждения +5 баров) до последней свечи df; старый BOS → `continuation: BOS too old`. `0` = выкл; при `df=None` (тесты/вебхук без свечей) проверка пропускается |
 
 ## Деривативы (DerivativesConfig)
 

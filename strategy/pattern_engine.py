@@ -153,6 +153,7 @@ class PatternEngine:
         min_components_required: int = 2,
         max_fvg_age_candles: int = 4,
         max_sweep_age_bars: int = 40,
+        max_bos_age_bars: int = 10,
         poi_entry_enabled: bool = True,
         poi_min_quality: float = 30.0,
     ):
@@ -162,6 +163,7 @@ class PatternEngine:
         self.min_components_required = min_components_required
         self.max_fvg_age_candles = max_fvg_age_candles
         self.max_sweep_age_bars = max_sweep_age_bars
+        self.max_bos_age_bars = max_bos_age_bars
         self.poi_entry_enabled = poi_entry_enabled
         self.poi_min_quality = poi_min_quality
 
@@ -212,7 +214,7 @@ class PatternEngine:
         # ═══ CONTINUATION PATH ═══
         # Trend → BOS + Sweep (only if reversal not found)
         if not reversal.detected:
-            continuation = self._try_continuation(structure, sweeps)
+            continuation = self._try_continuation(structure, sweeps, df=df)
             if continuation.detected:
                 direction = continuation.direction
                 setup_type = "continuation"
@@ -423,14 +425,27 @@ class PatternEngine:
             sweep_to_mss_bars=sweep_to_mss,
         )
 
-    def _try_continuation(self, structure, sweeps=None, max_sweep_age_bars: Optional[int] = None) -> ICTSetup:
+    def _try_continuation(
+        self,
+        structure,
+        sweeps=None,
+        max_sweep_age_bars: Optional[int] = None,
+        df: Optional[pd.DataFrame] = None,
+        max_bos_age_bars: Optional[int] = None,
+    ) -> ICTSetup:
         """Try to detect a CONTINUATION setup: trend + BOS + sweep.
 
         Causality: sweep must occur BEFORE BOS and within max_sweep_age_bars.
         Uses newest valid sweep that satisfies causality.
+        Freshness: BOS must be no older than max_bos_age_bars relative to the
+        last bar of df (age measured from the BOS candle = swing peak, which is
+        only confirmed +5 bars post-factum). Skipped when df is None (callers
+        that don't supply candle data, e.g. unit tests).
         """
         if max_sweep_age_bars is None:
             max_sweep_age_bars = self.max_sweep_age_bars
+        if max_bos_age_bars is None:
+            max_bos_age_bars = self.max_bos_age_bars
 
         if structure is None:
             return ICTSetup(
@@ -470,6 +485,23 @@ class PatternEngine:
                 structure_trend=trend,
                 rejection_reason="continuation: no BOS",
             )
+
+        # 2.5 BOS freshness gate: a BOS formed long ago means the impulse is
+        # over and we would enter at its tail (median: 1h entries died within
+        # 21h). structure.candle_index points at the swing peak candle; age =
+        # bars elapsed from that peak to the last bar of the analysed df.
+        if df is not None and max_bos_age_bars and max_bos_age_bars > 0:
+            bos_age = (len(df) - 1) - structure.last_bos.candle_index
+            if bos_age > max_bos_age_bars:
+                return ICTSetup(
+                    detected=False,
+                    has_bos=has_bos, bos_type=bos_type,
+                    structure_trend=trend,
+                    rejection_reason=(
+                        f"continuation: BOS too old "
+                        f"(age {bos_age} > limit {max_bos_age_bars})"
+                    ),
+                )
 
         # 3. Trend alignment required
         trend_aligned = (
@@ -1225,6 +1257,7 @@ def _create_pattern_engine():
             min_setup_confidence=config.pattern_engine.min_setup_confidence,
             min_components_required=config.pattern_engine.min_components_required,
             max_sweep_age_bars=config.pattern_engine.max_sweep_age_bars,
+            max_bos_age_bars=config.pattern_engine.max_bos_age_bars,
             poi_entry_enabled=config.pattern_engine.poi_entry_enabled,
             poi_min_quality=config.pattern_engine.poi_min_quality,
         )

@@ -431,6 +431,152 @@ class TestWindowFailureFallback:
         assert stats["wins"] == 0  # SL по тикеру
 
 
+class TestPartialTP:
+    """TP1 → частичная фиксация, затем безубыток (HIT_BE) или TP2 (HIT_TP)."""
+
+    @pytest.fixture
+    async def buy_tp1_signal(self):
+        """BUY: entry=100, SL=95, TP=110, TP1=105 (50% пути)."""
+        entry_candle = datetime.now(timezone.utc) - timedelta(hours=2)
+        sig = await db.save_signal(
+            symbol="BTC/USDT",
+            timeframe="1h",
+            signal_type="BUY",
+            close_price=100.0,
+            sl=95.0,
+            tp=110.0,
+            score=5,
+            reasons=["test"],
+            entry_candle_open=entry_candle,
+            tp1=105.0,
+        )
+        await db.create_outcome(sig.id)
+        return sig
+
+    @pytest.mark.asyncio
+    async def test_tp1_touch_fixes_partial_keeps_open(self, buy_tp1_signal, setup_db):
+        with patch(
+            "scheduler.outcome_tracker.exchange_client.fetch_ticker_price",
+            new_callable=AsyncMock, return_value=105.0,
+        ), patch(
+            "scheduler.outcome_tracker._send_partial_notification",
+            new_callable=AsyncMock,
+        ) as partial_notify:
+            await check_open_outcomes()
+
+        open_outcomes = await db.get_open_outcomes()
+        assert len(open_outcomes) == 1, "outcome должен остаться OPEN до TP2/BE"
+        outcome = open_outcomes[0]
+        assert outcome.partial_at is not None
+        assert outcome.partial_price == pytest.approx(105.0)
+        assert outcome.partial_share == pytest.approx(0.5)
+        assert outcome.partial_pnl_pct > 0
+        # checked_at продвинут: старые бары не сработают как касание BE
+        assert outcome.checked_at is not None
+
+        stats = await db.get_outcome_stats()
+        assert stats["closed"] == 0
+        partial_notify.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_be_after_partial_closes_hit_be(self, buy_tp1_signal, setup_db):
+        # Шаг 1: TP1
+        with patch(
+            "scheduler.outcome_tracker.exchange_client.fetch_ticker_price",
+            new_callable=AsyncMock, return_value=105.0,
+        ), patch(
+            "scheduler.outcome_tracker._send_partial_notification",
+            new_callable=AsyncMock,
+        ):
+            await check_open_outcomes()
+
+        # Шаг 2: цена вернулась к entry → безубыток
+        with patch(
+            "scheduler.outcome_tracker.exchange_client.fetch_ticker_price",
+            new_callable=AsyncMock, return_value=100.0,
+        ), patch(
+            "scheduler.outcome_tracker._send_close_notification",
+            new_callable=AsyncMock,
+        ) as close_notify:
+            await check_open_outcomes()
+
+        stats = await db.get_outcome_stats()
+        assert stats["closed"] == 1
+        assert stats["open"] == 0
+        assert stats["wins"] == 1, "HIT_BE должен считаться победой (PnL > 0)"
+        assert stats["worst_pnl"] > 0
+        assert stats["best_pnl"] > 0
+        close_notify.assert_awaited_once()
+        assert close_notify.await_args.args[1] == "HIT_BE"
+
+    @pytest.mark.asyncio
+    async def test_tp2_after_partial_closes_hit_tp(self, buy_tp1_signal, setup_db):
+        # Шаг 1: TP1
+        with patch(
+            "scheduler.outcome_tracker.exchange_client.fetch_ticker_price",
+            new_callable=AsyncMock, return_value=105.0,
+        ), patch(
+            "scheduler.outcome_tracker._send_partial_notification",
+            new_callable=AsyncMock,
+        ):
+            await check_open_outcomes()
+
+        # Шаг 2: TP2 → HIT_TP, суммарный PnL = фиксация + остаток
+        with patch(
+            "scheduler.outcome_tracker.exchange_client.fetch_ticker_price",
+            new_callable=AsyncMock, return_value=110.0,
+        ), patch(
+            "scheduler.outcome_tracker._send_close_notification",
+            new_callable=AsyncMock,
+        ) as close_notify:
+            await check_open_outcomes()
+
+        stats = await db.get_outcome_stats()
+        assert stats["closed"] == 1
+        assert stats["open"] == 0
+        assert stats["wins"] == 1
+        # ~5% на TP1-долю + ~10% на остаток, минус издержки
+        assert stats["best_pnl"] > 5.0
+        assert close_notify.await_args.args[1] == "HIT_TP"
+
+    @pytest.mark.asyncio
+    async def test_sl_before_tp1_is_unchanged(self, buy_tp1_signal, setup_db):
+        with patch(
+            "scheduler.outcome_tracker.exchange_client.fetch_ticker_price",
+            new_callable=AsyncMock, return_value=93.0,
+        ), patch(
+            "scheduler.outcome_tracker._send_close_notification",
+            new_callable=AsyncMock,
+        ) as close_notify:
+            await check_open_outcomes()
+
+        stats = await db.get_outcome_stats()
+        assert stats["closed"] == 1
+        assert stats["wins"] == 0
+        assert close_notify.await_args.args[1] == "HIT_SL"
+
+    @pytest.mark.asyncio
+    async def test_tp1_disabled_by_config(self, buy_tp1_signal, setup_db):
+        """PARTIAL_TP_ENABLED=false → tp1 в БД игнорируется, сразу HIT_TP."""
+        async with db._session_factory() as session:
+            row = (await session.execute(
+                select(Signal).where(Signal.id == buy_tp1_signal.id)
+            )).scalar_one()
+            row.tp1 = None
+            await session.commit()
+
+        with patch(
+            "scheduler.outcome_tracker.exchange_client.fetch_ticker_price",
+            new_callable=AsyncMock, return_value=112.0,
+        ):
+            await check_open_outcomes()
+
+        stats = await db.get_outcome_stats()
+        assert stats["closed"] == 1
+        open_outcomes = await db.get_open_outcomes()
+        assert len(open_outcomes) == 0
+
+
 class TestWindowGapTolerance:
     """Дырка в минутной истории не роняет проверку исхода."""
 

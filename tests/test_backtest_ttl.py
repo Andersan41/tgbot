@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from backtest.engine import BacktestEngine
 from backtest.engine import timeframe_duration
 from config.settings import config
+from strategy.pattern_engine import pattern_engine
 from tests.test_backtest_position_limit import _make_persistent_fvg_df
 
 
@@ -28,6 +29,12 @@ class TestBacktestOutcomeTtl:
         monkeypatch.setattr(config, "htf_bias_v2", False)
         monkeypatch.setattr(config, "max_trade_duration_bars", 0)  # only TTL binds
         monkeypatch.setattr(config, "outcome_ttl_days", 1)         # 4h -> 6 bars
+        # This scenario's drift phase has one ancient BOS (age 11-44 bars), so the
+        # BOS freshness gate (PATTERN_MAX_BOS_AGE_BARS) would block every entry
+        # that could outlive 6 bars and no trade would ever reach EXPIRED.
+        # TTL mechanics are what's under test here; the gate itself is covered
+        # by tests/test_entry_quality_gates.py.
+        monkeypatch.setattr(pattern_engine, "max_bos_age_bars", 0)
 
         engine = BacktestEngine(symbol="LINK/USDT", timeframe="4h", source="local")
         result = await engine.run(df=df)

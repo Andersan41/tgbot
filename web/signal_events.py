@@ -22,6 +22,7 @@ async def dual_notify(result, context_verdict=None):
             "entry": result.entry_price,
             "sl": result.sl,
             "tp": result.tp,
+            "tp1": result.tp1,
             "confidence": result.confidence,
             "message": result.format_message(),
         }),

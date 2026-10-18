@@ -157,12 +157,12 @@ LEGACY_FILTERS = [
 async def _load_closed_trades(
     period: Optional[timedelta] = None,
 ) -> list[tuple[SignalOutcome, Signal]]:
-    """Load closed trades (HIT_TP + HIT_SL) optionally filtered by period."""
+    """Load closed trades (HIT_TP + HIT_SL + HIT_BE) optionally filtered by period."""
     async with db._session_factory() as session:
         query = (
             select(SignalOutcome, Signal)
             .join(Signal, SignalOutcome.signal_id == Signal.id)
-            .where(SignalOutcome.status.in_(["HIT_TP", "HIT_SL"]))
+            .where(SignalOutcome.status.in_(["HIT_TP", "HIT_SL", "HIT_BE"]))
         )
         if period is not None:
             cutoff = datetime.now(timezone.utc) - period
@@ -175,12 +175,12 @@ async def _load_closed_trades(
 async def _load_all_outcomes(
     period: Optional[timedelta] = None,
 ) -> list[tuple[SignalOutcome, Signal]]:
-    """Load ALL closed outcomes (HIT_TP + HIT_SL + EXPIRED + MANUAL_CLOSE) optionally filtered."""
+    """Load ALL closed outcomes (HIT_TP + HIT_SL + HIT_BE + EXPIRED + MANUAL_CLOSE) optionally filtered."""
     async with db._session_factory() as session:
         query = (
             select(SignalOutcome, Signal)
             .join(Signal, SignalOutcome.signal_id == Signal.id)
-            .where(SignalOutcome.status.in_(["HIT_TP", "HIT_SL", "EXPIRED", "MANUAL_CLOSE"]))
+            .where(SignalOutcome.status.in_(["HIT_TP", "HIT_SL", "HIT_BE", "EXPIRED", "MANUAL_CLOSE"]))
         )
         if period is not None:
             cutoff = datetime.now(timezone.utc) - period
@@ -270,7 +270,7 @@ async def overall_stats(period: str | None = None) -> WinrateStats:
 
     # Load outcomes
     all_outcomes = await _load_all_outcomes(td)
-    closed = [(o, s) for o, s in all_outcomes if o.status in ("HIT_TP", "HIT_SL", "EXPIRED", "MANUAL_CLOSE")]
+    closed = [(o, s) for o, s in all_outcomes if o.status in ("HIT_TP", "HIT_SL", "HIT_BE", "EXPIRED", "MANUAL_CLOSE")]
     expired = sum(1 for o, s in all_outcomes if o.status == "EXPIRED")
 
     pnls = [o.pnl_pct for o, s in closed if o.pnl_pct is not None]

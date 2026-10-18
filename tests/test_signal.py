@@ -161,6 +161,50 @@ class TestFormatMessage:
         assert "Entry:" in msg or "entry" in msg
         assert "49950" in msg
 
+    def test_format_with_tp1_shows_two_targets(self):
+        sig = SignalResult(
+            signal=SignalType.BUY, symbol="BTC/USDT", timeframe="1h",
+            close=50000.0, sl=48500.0, tp=53000.0, tp1=51500.0,
+            score=5, reasons=[],
+        )
+        msg = sig.format_message()
+        assert "TP1:" in msg and "51500" in msg
+        assert "TP2:" in msg and "53000" in msg
+        assert "безубыток" in msg
+        assert "TP: " not in msg, "одинарный блок TP не должен показываться"
+
+    def test_format_without_tp1_keeps_single_tp(self):
+        sig = SignalResult(
+            signal=SignalType.BUY, symbol="BTC/USDT", timeframe="1h",
+            close=50000.0, sl=48500.0, tp=53000.0, score=5, reasons=[],
+        )
+        msg = sig.format_message()
+        assert "TP1:" not in msg
+        assert "TP2:" not in msg
+        assert "TP: " in msg
+
+    def test_buy_pct_signs_are_pnl_oriented(self):
+        """SL — всегда минус (убыток), TP — всегда плюс (профит)."""
+        sig = SignalResult(
+            signal=SignalType.BUY, symbol="BTC/USDT", timeframe="1h",
+            close=50000.0, sl=48500.0, tp=53000.0, score=5, reasons=[],
+        )
+        msg = sig.format_message()
+        assert "(-3.00%)" in msg
+        assert "(+6.00%)" in msg
+
+    def test_sell_pct_signs_are_pnl_oriented(self):
+        """Для SELL стоп выше entry — знак тоже PnL: SL «−», TP «+»."""
+        sig = SignalResult(
+            signal=SignalType.SELL, symbol="ZEC/USDT", timeframe="15m",
+            close=1179.79, sl=1207.87, tp=1070.32, tp1=1125.05,
+            score=4, reasons=[],
+        )
+        msg = sig.format_message()
+        assert "(-2.38%)" in msg   # SL: убыток
+        assert "(+4.64%)" in msg   # TP1: профит
+        assert "(+9.28%)" in msg   # TP2: профит
+
 
 class TestScoreVerdict:
     def test_strong(self):

@@ -54,6 +54,14 @@ def mock_db_obj(monkeypatch):
     store: dict[str, str] = {}
     mock_obj = _MockDB(store)
     monkeypatch.setattr("bot.admin.db", mock_obj)
+    # circuit_breaker holds its own reference to db: without isolation it reads
+    # the production data/signals.db and pauses scanning on live HIT_SL rows
+    # (result depends on bot data and module import order in the session).
+    monkeypatch.setattr("scheduler.circuit_breaker.db", mock_obj)
+    monkeypatch.setattr("scheduler.circuit_breaker._cb_paused_until", None)
+    monkeypatch.setattr("scheduler.circuit_breaker._cb_last_check", None)
+    monkeypatch.setattr("scheduler.circuit_breaker._cb_loss_count", 0)
+    monkeypatch.setattr("scheduler.circuit_breaker._cb_last_activation_time", None)
     monkeypatch.setattr("storage.database.db", mock_obj)
     monkeypatch.setattr("scheduler.scanner.db", mock_obj)
     return mock_obj

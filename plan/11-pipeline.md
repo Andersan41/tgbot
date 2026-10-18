@@ -189,5 +189,9 @@ Pattern Engine → Feature Builder → Probability Engine → Risk Engine → Te
 
 - `save_signal` → execution snapshot (entry_price_source CLOSE, spread, atr, tick_size).
 - `outcome_tracker.py`: SL/TP/EXPIRED; PnL после издержек (комиссия×2 + slippage×2 + funding).
+- Partial TP: `tp1 = entry + (tp-entry) × PARTIAL_TP_LEVEL` → касание TP1 фиксирует
+  `PARTIAL_TP_SHARE` позиции и переносит стоп в безубыток; дальше `HIT_BE` (безубыток)
+  или `HIT_TP` (TP2, суммарный PnL обеих долей). Сигналы без `tp1` — без изменений.
+  Бэктест (`backtest/engine.py`) partial не моделирует — паритет сохранён.
 - `scenario_memory.record_outcome` — ожидаемое vs наблюдаемое для ML/weight_manager.
 - `circuit_breaker.py`: 3 HIT_SL → пауза 30 мин.

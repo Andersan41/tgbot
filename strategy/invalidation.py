@@ -39,8 +39,10 @@ def find_invalidation_buy(
     bos_level: Optional[float] = None,
     atr: float = 0.0,
     buffer_atr_pct: float = 15.0,  # buffer = ATR * 15%
-    min_distance_pct: float = 0.5,  # minimum SL distance from entry (%)
+    min_distance_pct: float = 0.5,  # minimum SL distance from entry (%) — sweep only
     max_sl_atr: float = 3.0,  # max SL distance in ATR multiples
+    min_sl_pct: float = 1.0,  # min SL distance from entry (%) for structural levels
+    min_sl_atr: float = 1.0,  # min SL distance in ATR for structural levels
 ) -> Optional[Invalidation]:
     """Find the invalidation level for a BUY setup.
 
@@ -50,9 +52,19 @@ def find_invalidation_buy(
     3. Swing low (fractal point below entry)
     4. BOS level (break of structure level)
     5. ATR fallback
+
+    Structural levels (OB/swing/BOS) and the ATR fallback must be at least
+    ``max(entry * min_sl_pct/100, atr * min_sl_atr)`` away from entry —
+    closer levels are skipped in favour of the next candidate, and if nothing
+    qualifies the setup is rejected (returns None). Sweep extremes keep their
+    own legacy ``min_distance_pct`` floor.
     """
     min_dist = entry * min_distance_pct / 100
     max_dist = atr * max_sl_atr if atr > 0 else float('inf')
+    # Hard floor for structural SLs: never place SL closer than this.
+    floor_dist = entry * min_sl_pct / 100
+    if atr > 0:
+        floor_dist = max(floor_dist, atr * min_sl_atr)
 
     # 1. Sweep extreme — strongest invalidation
     valid_sweeps = [s for s in sweep_lows if s < entry and (entry - s) >= min_dist]
@@ -70,7 +82,7 @@ def find_invalidation_buy(
         # Sweep too wide — fall through to next level
 
     # 2. OB boundary
-    valid_obs = [ob for ob in ob_lows if ob < entry]
+    valid_obs = [ob for ob in ob_lows if ob < entry and (entry - ob) >= floor_dist]
     if valid_obs:
         level = max(valid_obs)  # closest OB low to entry
         dist = entry - level
@@ -84,25 +96,23 @@ def find_invalidation_buy(
             )
 
     # 3. Swing low (fractal)
-    valid_swings = [s for s in swing_lows if s < entry]
-    if valid_swings:
-        # Prefer closest swing low that's within ATR cap
-        for level in sorted(valid_swings, reverse=True):
-            dist = entry - level
-            if dist <= max_dist:
-                return Invalidation(
-                    level=level,
-                    type="swing_point",
-                    reason=f"swing low — fractal point below entry",
-                    buffer_pct=0,
-                    distance_pct=dist / entry * 100,
-                )
-        # No swing fits the configured cap; try BOS, then ATR fallback.
+    # Prefer closest swing low that's within ATR cap AND beyond the floor.
+    for level in sorted([s for s in swing_lows if s < entry], reverse=True):
+        dist = entry - level
+        if dist >= floor_dist and dist <= max_dist:
+            return Invalidation(
+                level=level,
+                type="swing_point",
+                reason=f"swing low — fractal point below entry",
+                buffer_pct=0,
+                distance_pct=dist / entry * 100,
+            )
+    # No swing fits the floor/cap; try BOS, then ATR fallback.
 
     # 4. BOS level
     if bos_level and bos_level < entry:
         dist = entry - bos_level
-        if dist <= max_dist:
+        if floor_dist <= dist <= max_dist:
             return Invalidation(
                 level=bos_level,
                 type="structure_break",
@@ -114,13 +124,16 @@ def find_invalidation_buy(
     # 5. ATR fallback
     if atr > 0:
         level = entry - atr * 1.5
-        return Invalidation(
-            level=level,
-            type="atr",
-            reason=f"ATR fallback — no structural level found",
-            buffer_pct=0,
-            distance_pct=(entry - level) / entry * 100,
-        )
+        dist = entry - level
+        if dist >= floor_dist:
+            return Invalidation(
+                level=level,
+                type="atr",
+                reason=f"ATR fallback — no structural level found",
+                buffer_pct=0,
+                distance_pct=dist / entry * 100,
+            )
+        # Fallback stop closer than the floor = micro stop; reject the plan.
 
     return None
 
@@ -133,8 +146,10 @@ def find_invalidation_sell(
     bos_level: Optional[float] = None,
     atr: float = 0.0,
     buffer_atr_pct: float = 15.0,
-    min_distance_pct: float = 0.5,  # minimum SL distance from entry (%)
+    min_distance_pct: float = 0.5,  # minimum SL distance from entry (%) — sweep only
     max_sl_atr: float = 3.0,  # max SL distance in ATR multiples
+    min_sl_pct: float = 1.0,  # min SL distance from entry (%) for structural levels
+    min_sl_atr: float = 1.0,  # min SL distance in ATR for structural levels
 ) -> Optional[Invalidation]:
     """Find the invalidation level for a SELL setup.
 
@@ -144,9 +159,18 @@ def find_invalidation_sell(
     3. Swing high (fractal point above entry)
     4. BOS level
     5. ATR fallback
+
+    Same floor rules as :func:`find_invalidation_buy`: structural levels and
+    the ATR fallback must be at least ``max(entry * min_sl_pct/100,
+    atr * min_sl_atr)`` away from entry, otherwise they are skipped and the
+    setup is rejected when nothing qualifies.
     """
     min_dist = entry * min_distance_pct / 100
     max_dist = atr * max_sl_atr if atr > 0 else float('inf')
+    # Hard floor for structural SLs: never place SL closer than this.
+    floor_dist = entry * min_sl_pct / 100
+    if atr > 0:
+        floor_dist = max(floor_dist, atr * min_sl_atr)
 
     # 1. Sweep extreme
     valid_sweeps = [s for s in sweep_highs if s > entry and (s - entry) >= min_dist]
@@ -163,7 +187,7 @@ def find_invalidation_sell(
             )
 
     # 2. OB boundary
-    valid_obs = [ob for ob in ob_highs if ob > entry]
+    valid_obs = [ob for ob in ob_highs if ob > entry and (ob - entry) >= floor_dist]
     if valid_obs:
         level = min(valid_obs)
         dist = level - entry
@@ -177,24 +201,22 @@ def find_invalidation_sell(
             )
 
     # 3. Swing high
-    valid_swings = [s for s in swing_highs if s > entry]
-    if valid_swings:
-        for level in sorted(valid_swings):
-            dist = level - entry
-            if dist <= max_dist:
-                return Invalidation(
-                    level=level,
-                    type="swing_point",
-                    reason=f"swing high — fractal point above entry",
-                    buffer_pct=0,
-                    distance_pct=dist / entry * 100,
-                )
-        # No swing fits the configured cap; try BOS, then ATR fallback.
+    for level in sorted([s for s in swing_highs if s > entry]):
+        dist = level - entry
+        if dist >= floor_dist and dist <= max_dist:
+            return Invalidation(
+                level=level,
+                type="swing_point",
+                reason=f"swing high — fractal point above entry",
+                buffer_pct=0,
+                distance_pct=dist / entry * 100,
+            )
+    # No swing fits the floor/cap; try BOS, then ATR fallback.
 
     # 4. BOS level
     if bos_level and bos_level > entry:
         dist = bos_level - entry
-        if dist <= max_dist:
+        if floor_dist <= dist <= max_dist:
             return Invalidation(
                 level=bos_level,
                 type="structure_break",
@@ -206,12 +228,15 @@ def find_invalidation_sell(
     # 5. ATR fallback
     if atr > 0:
         level = entry + atr * 1.5
-        return Invalidation(
-            level=level,
-            type="atr",
-            reason=f"ATR fallback — no structural level found",
-            buffer_pct=0,
-            distance_pct=(level - entry) / entry * 100,
-        )
+        dist = level - entry
+        if dist >= floor_dist:
+            return Invalidation(
+                level=level,
+                type="atr",
+                reason=f"ATR fallback — no structural level found",
+                buffer_pct=0,
+                distance_pct=dist / entry * 100,
+            )
+        # Fallback stop closer than the floor = micro stop; reject the plan.
 
     return None

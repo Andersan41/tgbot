@@ -22,6 +22,32 @@ class SignalType(str, Enum):
     NO_SIGNAL = "NO_SIGNAL"
 
 
+def compute_tp1(entry: Optional[float], tp: Optional[float]) -> Optional[float]:
+    """TP1 — уровень частичной фиксации (default: 50% пути от entry до TP).
+
+    None, когда частичный тейк выключен (PARTIAL_TP_ENABLED=false) или
+    вход/цель не заданы. Общий помощник: scanner, webhook, notifier и
+    outcome_tracker должны считать уровень одинаково.
+    """
+    cfg = config.trading
+    if not cfg.partial_tp_enabled or entry is None or tp is None:
+        return None
+    level = min(max(cfg.partial_tp_level, 0.05), 0.95)
+    return entry + (tp - entry) * level
+
+
+def pnl_pct(entry: float, price: float, signal_type) -> float:
+    """PnL-процент от entry с учётом направления сделки.
+
+    Знак — это прибыль/убыток, а не сдвиг цены: для SELL стоп выше entry
+    показывается как «−x%» (убыток), а тейк ниже entry как «+x%» (профит).
+    """
+    if not entry:
+        return 0.0
+    direction = 1.0 if signal_type == SignalType.BUY else -1.0
+    return (price - entry) / entry * 100 * direction
+
+
 @dataclass
 class SignalResult:
     signal: SignalType
@@ -31,6 +57,7 @@ class SignalResult:
     entry_price: Optional[float] = None
     sl: Optional[float] = None
     tp: Optional[float] = None
+    tp1: Optional[float] = None  # частичная фиксация (50% пути до TP)
     reasons: List[str] = field(default_factory=list)
     score: int = 0
     sr_levels: Optional[Dict[str, Dict[str, List[float]]]] = None
@@ -156,11 +183,22 @@ class SignalResult:
         lines.append(f"Entry: <code>{entry}</code>")
 
         if self.sl is not None:
-            sl_pct = (self.sl - entry) / entry * 100 if entry else 0
+            sl_pct = pnl_pct(entry, self.sl, self.signal)
             lines.append(f"SL: <code>{self.sl}</code> ({sl_pct:+.2f}%)")
         if self.tp is not None:
-            tp_pct = (self.tp - entry) / entry * 100 if entry else 0
-            lines.append(f"TP: <code>{self.tp}</code> ({tp_pct:+.2f}%)")
+            tp_pct = pnl_pct(entry, self.tp, self.signal)
+            if self.tp1 is not None and entry:
+                tp1_pct = pnl_pct(entry, self.tp1, self.signal)
+                share_pct = int(round(config.trading.partial_tp_share * 100))
+                lines.append(
+                    f"TP1: <code>{self.tp1}</code> ({tp1_pct:+.2f}%) — {share_pct}% фиксация"
+                )
+                lines.append(
+                    f"TP2: <code>{self.tp}</code> ({tp_pct:+.2f}%) — остальные {100 - share_pct}%"
+                )
+                lines.append(f"После TP1: стоп → безубыток <code>{entry}</code>")
+            else:
+                lines.append(f"TP: <code>{self.tp}</code> ({tp_pct:+.2f}%)")
         if self.sl is not None and self.tp is not None and entry:
             rr = abs(self.tp - entry) / abs(entry - self.sl) if entry != self.sl else 0
             lines.append(f"RR: 1:{rr:.1f}")

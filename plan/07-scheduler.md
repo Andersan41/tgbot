@@ -80,8 +80,18 @@ SHADOW_PRESET=simplified
   `OUTCOME_CHECK_INTERVAL_SECONDS=300`; TTL `OUTCOME_TTL_DAYS=7`; PnL после издержек:
   комиссия×2 + slippage×2 + funding (`FUNDING_RATE_8H=0.0001`, scaled by hold time).
   Per-symbol fail count: `SYMBOL_FETCH_FAIL_THRESHOLD=3` → cooldown 600 c.
-  Уведомления: ✅ HIT_TP / 🛑 SL (`_send_close_notification`).
+  Уведомления: ✅ HIT_TP / 🛑 SL / 🟢 HIT_BE (`_send_close_notification`),
+  🟡 частичная фиксация (`_send_partial_notification`).
   Исход записывается в `ScenarioMemory` (`_record_hypothesis_outcome`).
+- **Partial TP (двухступенчатое закрытие)**: сигнал несёт `tp1`
+  (`strategy/signal_engine.compute_tp1`, гейт `PARTIAL_TP_ENABLED`).
+  Стадия 0 (`partial_at IS NULL`): барьеры SL исходный / TP1; касание TP1
+  пишет `signal_outcomes.partial_*` (`db.record_partial`, `checked_at` =
+  момент касания), стоп уходит в безубыток, outcome остаётся OPEN.
+  Стадия 1: барьеры entry (BE) / TP2 (`signal.tp`) → `HIT_BE` (PnL = прибыль
+  зафиксированной доли минус издержки остатка) или `HIT_TP` (суммарно обе
+  доли); TTL → `EXPIRED` с суммарным PnL. Тай-брейк одного бара — SL
+  побеждает (`first_touch`). Сигналы без `tp1` закрываются как раньше.
 
 ## Cooldown
 

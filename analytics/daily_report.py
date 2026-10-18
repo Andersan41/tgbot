@@ -290,7 +290,7 @@ def format_daily_report(data: dict) -> str:
         lines.append("| # | Символ | TF | Направление | Entry | Exit | PnL | R | Статус |")
         lines.append("|---|--------|-----|-------------|-------|------|-----|---|--------|")
         for i, (outcome, signal) in enumerate(closed, 1):
-            status_emoji = {"HIT_TP": "TP", "HIT_SL": "SL", "EXPIRED": "EXPIRED"}.get(outcome.status, "?")
+            status_emoji = {"HIT_TP": "TP", "HIT_SL": "SL", "HIT_BE": "BE", "EXPIRED": "EXPIRED"}.get(outcome.status, "?")
             pnl_str = f"{outcome.pnl_pct:+.2f}%" if outcome.pnl_pct is not None and math.isfinite(float(outcome.pnl_pct)) else "—"
             r_str = _fmt_r(_r_multiple(outcome, signal))
             entry_str = f"{signal.close_price:.4f}" if signal.close_price else "—"

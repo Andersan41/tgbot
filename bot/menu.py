@@ -12,7 +12,7 @@ from loguru import logger
 
 from config.settings import config, get_active_symbols, FILTER_TOGGLE_KEYS, FILTER_PARAM_KEYS, reload_filter_toggles
 from indicators.engine import indicator_engine, IndicatorValues
-from strategy.signal_engine import SignalType, SignalResult
+from strategy.signal_engine import SignalType, SignalResult, pnl_pct
 from strategy.levels import get_support_resistance, validate_levels_vs_trade
 from data.exchange_client import exchange_client
 from context.analyzer import context_engine
@@ -820,10 +820,10 @@ async def _do_full_analysis(symbol: str) -> str:
                 lines.append(f"    • {c}")
             lines.append(f"  Entry: <code>{entry}</code>")
             if result.sl:
-                sl_pct = (result.sl - entry) / entry * 100 if entry else 0
+                sl_pct = pnl_pct(entry, result.sl, result.signal)
                 lines.append(f"  🔴 SL: <code>{result.sl}</code> ({sl_pct:+.2f}%)")
             if result.tp:
-                tp_pct = (result.tp - entry) / entry * 100 if entry else 0
+                tp_pct = pnl_pct(entry, result.tp, result.signal)
                 lines.append(f"  🟢 TP: <code>{result.tp}</code> ({tp_pct:+.2f}%)")
             if result.sl and result.tp and entry:
                 rr = abs(result.tp - entry) / abs(entry - result.sl) if entry != result.sl else 0

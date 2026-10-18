@@ -119,10 +119,11 @@ async def load_signals_summary() -> dict:
 
         return {
             "total_signals": total_signals,
-            "closed": outcomes.get("HIT_TP", 0) + outcomes.get("HIT_SL", 0) + outcomes.get("EXPIRED", 0),
+            "closed": outcomes.get("HIT_TP", 0) + outcomes.get("HIT_SL", 0) + outcomes.get("HIT_BE", 0) + outcomes.get("EXPIRED", 0),
             "open": outcomes.get("OPEN", 0),
             "hit_tp": outcomes.get("HIT_TP", 0),
             "hit_sl": outcomes.get("HIT_SL", 0),
+            "hit_be": outcomes.get("HIT_BE", 0),
             "expired": outcomes.get("EXPIRED", 0),
         }
 
@@ -462,7 +463,7 @@ async def generate_report(period: Optional[str] = None) -> str:
 
     for i, (_, row) in enumerate(df.iterrows(), 1):
         entry_dt = row["created_at"].strftime("%m-%d %H:%M") if pd.notna(row["created_at"]) else "?"
-        status_emoji = {"HIT_TP": "✅ TP", "HIT_SL": "❌ SL", "EXPIRED": "⏰ EX"}.get(row["status"], row["status"])
+        status_emoji = {"HIT_TP": "✅ TP", "HIT_SL": "❌ SL", "HIT_BE": "↩️ BE", "EXPIRED": "⏰ EX"}.get(row["status"], row["status"])
         pnl_sign = "+" if row["pnl_pct"] > 0 else ""
         lines.append(
             f"| {i} | {entry_dt} | {row['symbol']} | {row['timeframe']} | {row['signal_type']} "

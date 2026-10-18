@@ -24,6 +24,7 @@ class Signal(Base):
     close_price = Column(Float, nullable=False)
     sl = Column(Float, nullable=True)
     tp = Column(Float, nullable=True)
+    tp1 = Column(Float, nullable=True)  # уровень частичной фиксации (Partial TP)
     score = Column(Integer, default=0)
     reasons = Column(Text, nullable=True)
     confirmed = Column(Boolean, default=False)  # Подтверждён на 15M
@@ -93,6 +94,12 @@ class SignalOutcome(Base):
     pnl_pct = Column(Float, nullable=True)
     risk_pct = Column(Float, nullable=True)
     checked_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+    # Partial TP: зафиксированная доля — outcome остаётся OPEN до TP2/безубытка
+    partial_at = Column(DateTime, nullable=True)
+    partial_price = Column(Float, nullable=True)
+    partial_pnl_pct = Column(Float, nullable=True)  # net PnL зафиксированной доли
+    partial_share = Column(Float, nullable=True)    # доля позиции (0.5 = 50%)
 
 
 class SignalCandidate(Base):
@@ -335,6 +342,34 @@ class Database:
                 await conn.commit()
                 logger.info("Migration: added signal_outcomes.risk_pct")
 
+            # Partial TP: signals.tp1 + состояние частичной фиксации в outcome
+            result = await conn.execute(
+                text("PRAGMA table_info(signals)")
+            )
+            sig_ptp_columns = [row[1] for row in result.fetchall()]
+            if "tp1" not in sig_ptp_columns:
+                await conn.execute(
+                    text("ALTER TABLE signals ADD COLUMN tp1 FLOAT")
+                )
+                await conn.commit()
+                logger.info("Migration: added signals.tp1")
+            result = await conn.execute(
+                text("PRAGMA table_info(signal_outcomes)")
+            )
+            ptp_columns = [row[1] for row in result.fetchall()]
+            for col_name, col_type in {
+                "partial_at": "DATETIME",
+                "partial_price": "FLOAT",
+                "partial_pnl_pct": "FLOAT",
+                "partial_share": "FLOAT",
+            }.items():
+                if col_name not in ptp_columns:
+                    await conn.execute(
+                        text(f"ALTER TABLE signal_outcomes ADD COLUMN {col_name} {col_type}")
+                    )
+                    await conn.commit()
+                    logger.info(f"Migration: added signal_outcomes.{col_name}")
+
             # signals.confidence_v2_pct + confidence_v2_factors
             result = await conn.execute(
                 text("PRAGMA table_info(signals)")
@@ -422,6 +457,7 @@ class Database:
         signal_detected_at: Optional[datetime] = None,
         telegram_sent_at: Optional[datetime] = None,
         exchange_notified_at: Optional[datetime] = None,
+        tp1: Optional[float] = None,
     ) -> Signal:
         async with self._session_factory() as session:
             factors_json = json.dumps(confidence_v2_factors) if confidence_v2_factors else None
@@ -432,6 +468,7 @@ class Database:
                 close_price=close_price,
                 sl=sl,
                 tp=tp,
+                tp1=tp1,
                 score=score,
                 reasons="\n".join(reasons),
                 confirmed=confirmed,
@@ -993,7 +1030,7 @@ class Database:
             entered = [(trace, gates[gate]) for trace, gates in parsed if gate in gates]
             downstream = [trace for trace, passed in entered if passed and trace.signal_generated]
             closed = [trace for trace in downstream
-                      if trace.outcome in ("HIT_TP", "HIT_SL", "MANUAL_CLOSE", "EXPIRED")
+                      if trace.outcome in ("HIT_TP", "HIT_SL", "HIT_BE", "MANUAL_CLOSE", "EXPIRED")
                       and trace.pnl_pct is not None and math.isfinite(trace.pnl_pct)]
             wins = sum(trace.pnl_pct > 0 for trace in closed)
             pnls = [trace.pnl_pct for trace in closed]
@@ -1196,6 +1233,36 @@ class Database:
             row.checked_at = datetime.now(timezone.utc)
             await session.commit()
 
+    async def record_partial(
+        self,
+        outcome_id: int,
+        price: float,
+        pnl_pct: float,
+        share: float,
+        checked_at: Optional[datetime] = None,
+    ) -> None:
+        """TP1: доля позиции зафиксирована, стоп уходит в безубыток.
+
+        Outcome остаётся OPEN (остаток ещё в рынке), но checked_at
+        продвигается: следующая проверка должна начинаться ПОСЛЕ TP1,
+        иначе старые бары ошибочно сработают как касание безубытка.
+        """
+        async with self._session_factory() as session:
+            result = await session.execute(
+                select(SignalOutcome).where(SignalOutcome.id == outcome_id)
+            )
+            row = result.scalar_one()
+            if row.status != "OPEN" or row.partial_at is not None:
+                return
+            now = datetime.now(timezone.utc)
+            row.partial_at = now
+            row.partial_price = price
+            row.partial_pnl_pct = pnl_pct
+            row.partial_share = share
+            observed = checked_at if checked_at is not None else now
+            row.checked_at = observed if observed.tzinfo else observed.replace(tzinfo=timezone.utc)
+            await session.commit()
+
     async def update_signal_excursion(
         self, signal_id: int, mfe_pct: float, mae_pct: float
     ) -> None:
@@ -1328,7 +1395,7 @@ class Database:
                 select(SignalOutcome)
                 .where(
                     SignalOutcome.signal_id.in_(signal_ids),
-                    SignalOutcome.status.in_(["HIT_TP", "HIT_SL"]),
+                    SignalOutcome.status.in_(["HIT_TP", "HIT_SL", "HIT_BE"]),
                 )
             )
             closed = list(outcomes.scalars().all())
@@ -1336,7 +1403,9 @@ class Database:
             if len(closed) < min_samples:
                 return None
 
-            wins = sum(1 for o in closed if o.status == "HIT_TP")
+            # HIT_BE = безубыток после частичной фиксации: TP не достигнут,
+            # но PnL сделки положительный → считается победой.
+            wins = sum(1 for o in closed if o.status in ("HIT_TP", "HIT_BE"))
             return round(wins / len(closed) * 100, 1)
 
 
