@@ -50,6 +50,26 @@ is `plan/14-env-config.md`. Update those files when behavior changes, not this o
   `base_risk_pct`/`max_risk_pct` (Kelly never exceeds the base cap; confidence
   multiplier `kelly *= confidence` is an f·p haircut, not a cap).
 
+**Spec v2.4 gates (PA-SMC), added 20.10** — adopted selectively from
+`ict_strategy_spec_v2.4.md`; pure-SMC-no-indicators and full FSM rewrite were rejected:
+
+- **is_swept** (`SWEPT_LEVEL_DEDUP=true`): a level that already produced a signal is
+  "dead" for `SWEPT_LEVEL_TTL_BARS`; later sweeps of the same level are dropped in
+  `_filter_swept_levels` (soft pre-filter, fail-open; honest "no sweep" rejection falls
+  to pattern_engine). Levels marked in SQLite `swept_levels` via `_mark_swept_levels`
+  after a signal is saved. Fixes post-cooldown re-entry on the same dead level.
+- **RANGE half-gate** (`RANGE_HALF_GATE=false`): in RANGE (HTF neutral) no buy from the
+  upper half (fib>=0.5), no sell from the lower half. Independent of the OFF
+  `premium_discount` analytic module. A/B-test before enabling.
+- **HTF RANGE blocks continuation** (`HTF_RANGE_BLOCK_CONTINUATION=false`): in RANGE
+  (HTF neutral) there is no trend to continue → continuation setups blocked (reversal
+  kept). Applied in both htf_bias v2 and v1 neutral branches.
+- **Double Sweep** (`DOUBLE_SWEEP_ENABLED=true`): `SweepEvent.sweep_count` counts sweeps
+  of the same level within `DOUBLE_SWEEP_WINDOW_BARS`; count>=2 gives an additive
+  `DOUBLE_SWEEP_BOOST_P_TP` boost to P(TP) (still capped at 0.85). A booster, not a gate.
+- Not adopted: FSM rewrite, is_swept-as-hard-gate, dropping indicator filters, hard H4
+  structural TP (liquidity-map TP is richer). See the audit trail for the reasoning.
+
 **Old pipeline** (`scan_symbol`) still exists for backward compatibility.
 `run_scan_cycle()` calls `scan_symbol_v2()`.
 

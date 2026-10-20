@@ -43,6 +43,9 @@ class SweepEvent:
     displacement_after: float = 0.0
     delta_aligned: bool = False
     candle_index: int = 0
+    # Double Sweep (spec v2.4): how many sweeps of the SAME level occurred
+    # within double_sweep_window_bars. 1 = single sweep, >=2 = double sweep.
+    sweep_count: int = 1
 
     @property
     def is_valid(self) -> bool:
@@ -167,7 +170,34 @@ def detect_sweeps(
                     candle_index=offset + i,
                 ))
 
+    # Double Sweep (spec v2.4): annotate each sweep with how many sweeps of
+    # the SAME level occurred within a short window. count>=2 = double sweep.
+    if getattr(config, "double_sweep_enabled", False) and sweeps:
+        _annotate_double_sweeps(sweeps)
+
     return sweeps
+
+
+def _annotate_double_sweeps(sweeps: list[SweepEvent]) -> None:
+    """Set sweep_count on each sweep = #sweeps of the same level within window.
+
+    Same level = same type + swept_level within double_sweep_level_tol_pct,
+    within double_sweep_window_bars of each other (by candle_index).
+    """
+    window = getattr(config, "double_sweep_window_bars", 20)
+    tol_pct = getattr(config, "double_sweep_level_tol_pct", 0.1)
+    for i, s in enumerate(sweeps):
+        count = 1
+        for j, other in enumerate(sweeps):
+            if i == j or other.type != s.type:
+                continue
+            if abs(other.candle_index - s.candle_index) > window:
+                continue
+            if s.swept_level <= 0:
+                continue
+            if abs(other.swept_level - s.swept_level) / s.swept_level * 100.0 <= tol_pct:
+                count += 1
+        s.sweep_count = count
 
 
 def _find_swing_highs(df: pd.DataFrame, window: int) -> list[dict]:

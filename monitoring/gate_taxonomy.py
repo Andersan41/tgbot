@@ -51,6 +51,7 @@ LIVE_GATES: tuple[str, ...] = (
     "direction_check",
     "symbol_overrides",
     "entry_zone",
+    "range_half",
     "smt_divergence",  # recorded only, never blocks (SMT feeds confluence_mode)
     "htf_bias",
     "portfolio_risk_recheck",
@@ -114,6 +115,7 @@ LIVE_TO_BACKTEST: dict[str, str | None] = {
     "direction_check": "RISK_ENGINE_BLOCKED",    # bt block_all_sell / per-symbol
     "symbol_overrides": "RISK_ENGINE_BLOCKED",   # bt apply_symbol_overrides
     "entry_zone": "ENTRY_ZONE",
+    "range_half": None,             # bt не моделирует RANGE half-gate (runtime-only)
     "smt_divergence": None,           # live-only fetch
     "htf_bias": "HTF_BIAS_BLOCKED",
     "portfolio_risk_recheck": None,   # bt checks the portfolio once (above)

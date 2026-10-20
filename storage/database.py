@@ -3,9 +3,9 @@ storage/database.py — SQLAlchemy модели и методы работы с 
 """
 import json
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from typing import Optional, List
-from sqlalchemy import Column, Integer, String, Float, DateTime, Boolean, Text, select, desc, ForeignKey, text
+from sqlalchemy import Column, Integer, String, Float, DateTime, Boolean, Text, select, desc, delete, ForeignKey, text
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession
 from sqlalchemy.orm import declarative_base, sessionmaker
 from loguru import logger
@@ -291,6 +291,24 @@ class DecisionTrace(Base):
 
     # B-011: Full feature snapshot (JSON) — preserves all V2 features
     feature_snapshot = Column(Text, nullable=True)  # JSON: Hypothesis data
+
+
+class SweptLevel(Base):
+    """is_swept (spec v2.4) — персистентный дедуп сбитых уровней.
+
+    Once a sweep at a given level produced a signal, that level is "dead"
+    for ``swept_level_ttl_bars`` — a later sweep of the SAME level must not
+    re-enter. Survives restarts (unlike the in-cycle LiquidityLevel.swept flag).
+    """
+    __tablename__ = "swept_levels"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    symbol = Column(String(20), nullable=False, index=True)
+    timeframe = Column(String(10), nullable=False)
+    level_price = Column(Float, nullable=False)
+    direction = Column(String(10), nullable=False)  # bullish / bearish (sweep type)
+    swept_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    expires_at = Column(DateTime, nullable=False, index=True)
 
 
 class Database:
@@ -767,6 +785,72 @@ class Database:
     ) -> None:
         key = f"cooldown:{symbol}:{timeframe}"
         await self.set_setting(key, ts.isoformat())
+
+    # ── is_swept: персистентный дедуп сбитых уровней (spec v2.4) ───────
+    async def mark_level_swept(
+        self,
+        symbol: str,
+        timeframe: str,
+        level_price: float,
+        direction: str,
+        ttl_minutes: int,
+    ) -> None:
+        """Record that ``level_price`` was swept and produced a signal.
+
+        The level is dead for ``ttl_minutes`` — later sweeps of the same
+        level are blocked by ``already_swept``.
+        """
+        now = datetime.now(timezone.utc)
+        expires = now + timedelta(minutes=ttl_minutes)
+        async with self._session_factory() as session:
+            session.add(SweptLevel(
+                symbol=symbol,
+                timeframe=timeframe,
+                level_price=level_price,
+                direction=direction,
+                swept_at=now,
+                expires_at=expires,
+            ))
+            await session.commit()
+
+    async def is_level_swept(
+        self,
+        symbol: str,
+        timeframe: str,
+        level_price: float,
+        direction: str,
+        tolerance_pct: float,
+    ) -> bool:
+        """True if a sweep of the SAME level already produced a signal.
+
+        Matches on symbol+timeframe+direction and level within
+        ``tolerance_pct`` (percent of level_price), among non-expired records.
+        """
+        now = datetime.now(timezone.utc)
+        lo = level_price * (1 - tolerance_pct / 100.0)
+        hi = level_price * (1 + tolerance_pct / 100.0)
+        async with self._session_factory() as session:
+            result = await session.execute(
+                select(SweptLevel).where(
+                    SweptLevel.symbol == symbol,
+                    SweptLevel.timeframe == timeframe,
+                    SweptLevel.direction == direction,
+                    SweptLevel.level_price >= lo,
+                    SweptLevel.level_price <= hi,
+                    SweptLevel.expires_at > now,
+                ).limit(1)
+            )
+            return result.scalar_one_or_none() is not None
+
+    async def cleanup_expired_swept(self) -> int:
+        """Delete expired swept levels (housekeeping). Returns rows deleted."""
+        now = datetime.now(timezone.utc)
+        async with self._session_factory() as session:
+            result = await session.execute(
+                delete(SweptLevel).where(SweptLevel.expires_at <= now)
+            )
+            await session.commit()
+            return result.rowcount or 0
 
     async def get_dynamic_symbols(self) -> Optional[list[str]]:
         """None — динамический список не задан, использовать env SYMBOLS."""

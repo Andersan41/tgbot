@@ -161,6 +161,81 @@ async def _set_cooldown(symbol: str, timeframe: str) -> None:
     await db.set_cooldown(symbol, timeframe, datetime.now(timezone.utc))
 
 
+# ── is_swept (spec v2.4) ──────────────────────────────────────────────
+# Персистентный дедуп сбитых уровней: уровень, с которого уже вышел сигнал,
+# блокируется на swept_level_ttl_bars (в барах ТФ). Переживает рестарты —
+# в отличие от флага LiquidityLevel.swept внутри одного цикла.
+_TF_MINUTES = {
+    "1m": 1, "3m": 3, "5m": 5, "15m": 15, "30m": 30,
+    "1h": 60, "2h": 120, "4h": 240, "6h": 360, "12h": 720, "1d": 1440,
+}
+
+
+async def _filter_swept_levels(
+    symbol: str,
+    timeframe: str,
+    sweeps: list,
+) -> list:
+    """Drop sweeps whose level already produced a signal (is_swept dedup).
+
+    A swept level is "dead" for swept_level_ttl_bars — a later sweep of the
+    same level must not re-enter. Soft pre-filter: it only removes sweeps;
+    if none remain, pattern_engine rejects honestly with "no sweep". Returns
+    the surviving sweeps. Fail-open: on any DB error the original list is
+    returned unchanged.
+    """
+    kept = []
+    dropped = 0
+    for s in sweeps:
+        try:
+            already = await db.is_level_swept(
+                symbol, timeframe, s.swept_level, s.type,
+                config.trading.swept_level_tolerance_pct,
+            )
+        except Exception as e:
+            logger.warning(f"is_swept check failed for {symbol} {timeframe}: {e}")
+            already = False
+        if already:
+            dropped += 1
+        else:
+            kept.append(s)
+    if dropped:
+        logger.debug(
+            f"is_swept {symbol} {timeframe}: dropped {dropped} sweep(s) at "
+            f"already-swept levels ({len(kept)} remain)"
+        )
+    return kept
+
+
+async def _mark_swept_levels(
+    symbol: str,
+    timeframe: str,
+    sweeps: list,
+    setup_direction: str,
+) -> None:
+    """After a signal is emitted, mark the causal sweep level as dead (is_swept).
+
+    Marks only sweeps whose type matches the setup direction (bullish sweep →
+    buy, bearish → sell). TTL is swept_level_ttl_bars converted to minutes.
+    Fail-open: marking errors are logged, never block the signal.
+    """
+    if not sweeps:
+        return
+    want = "bullish" if setup_direction == "buy" else "bearish"
+    ttl_bars = config.trading.swept_level_ttl_bars
+    tf_minutes = _TF_MINUTES.get(timeframe, 60)
+    ttl_minutes = ttl_bars * tf_minutes
+    for s in sweeps:
+        if s.type != want:
+            continue
+        try:
+            await db.mark_level_swept(
+                symbol, timeframe, s.swept_level, s.type, ttl_minutes,
+            )
+        except Exception as e:
+            logger.warning(f"is_swept mark failed for {symbol} {timeframe}: {e}")
+
+
 async def _get_indicators(symbol: str, timeframe: str):
     df = await exchange_client.fetch_ohlcv(
         symbol,
@@ -388,6 +463,12 @@ async def scan_symbol_v2(symbol: str, timeframe: str, notify_callback, blocked_c
                 from liquidity.candle_quality import analyze_last_candle
 
                 sweeps = detect_sweeps(_df_clean, lookback=100)
+
+                # is_swept (spec v2.4): drop sweeps at levels that already
+                # produced a signal — the level is "dead" for TTL bars.
+                if config.trading.swept_level_dedup and sweeps:
+                    sweeps = await _filter_swept_levels(symbol, timeframe, sweeps)
+
                 order_blocks = detect_order_blocks(_df_clean, lookback=150)
                 candle_quality = analyze_last_candle(_df_clean, atr_value=ind.atr)
                 fvgs = detect_fvg(_df_clean, lookback=getattr(config, "liquidity_fvg_lookback", 150))
@@ -802,6 +883,15 @@ async def scan_symbol_v2(symbol: str, timeframe: str, notify_callback, blocked_c
                         )
                         trace.passed("htf_bias")
             else:
+                # HTF neutral (RANGE): no directional bias. Optionally block
+                # continuation setups — there is no trend to continue.
+                if config.htf_range_block_continuation and setup.setup_type == "continuation":
+                    reason = "HTF RANGE: continuation has no trend to continue"
+                    _funnel.log_gate(symbol, timeframe, "htf_bias", "BLOCKED", reason)
+                    trace.blocked("htf_bias", reason)
+                    trace.set_version(VERSION, _config_snapshot)
+                    await trace.save(db)
+                    return None
                 _funnel.log_gate(
                     symbol, timeframe, "htf_bias", "PASS", "HTF neutral — no bias applied",
                 )
@@ -867,6 +957,15 @@ async def scan_symbol_v2(symbol: str, timeframe: str, notify_callback, blocked_c
                         )
                         trace.passed("htf_bias")
             else:
+                # HTF neutral (RANGE): no directional bias. Optionally block
+                # continuation setups — there is no trend to continue.
+                if config.htf_range_block_continuation and setup.setup_type == "continuation":
+                    reason = "HTF RANGE: continuation has no trend to continue"
+                    _funnel.log_gate(symbol, timeframe, "htf_bias", "BLOCKED", reason)
+                    trace.blocked("htf_bias", reason)
+                    trace.set_version(VERSION, _config_snapshot)
+                    await trace.save(db)
+                    return None
                 _funnel.log_gate(
                     symbol, timeframe, "htf_bias", "PASS", "HTF neutral — no bias applied",
                 )
@@ -897,6 +996,45 @@ async def scan_symbol_v2(symbol: str, timeframe: str, notify_callback, blocked_c
                 )
             except Exception as e:
                 logger.debug(f"Zone classification failed for {symbol} {timeframe}: {e}")
+
+        # ═══ RANGE half-gate (spec v2.4) ═══
+        # В RANGE (HTF neutral) не лонг из верхней половины диапазона
+        # (fib >= 0.5) и не шорт из нижней (fib < 0.5). Уже в тренде
+        # (HTF bullish/bearish) не применяется.
+        if config.range_half_gate and htf_bias_str == "neutral" and df is not None and len(df) > 0:
+            try:
+                _rg_high = None
+                _rg_low = None
+                if structure and structure.recent_highs and structure.recent_lows:
+                    _rg_high = max(structure.recent_highs)
+                    _rg_low = min(structure.recent_lows)
+                if _rg_high is None or _rg_low is None or _rg_high <= _rg_low:
+                    _lb = min(50, len(df))
+                    _rg_high = float(df['high'].tail(_lb).max())
+                    _rg_low = float(df['low'].tail(_lb).min())
+                _rg_range = _rg_high - _rg_low
+                if _rg_range > 0:
+                    _rg_price = float(df['close'].iloc[-1])
+                    _rg_fib = (_rg_price - _rg_low) / _rg_range
+                    _rg_wrong = (
+                        (setup.direction == "buy" and _rg_fib >= 0.5) or
+                        (setup.direction == "sell" and _rg_fib < 0.5)
+                    )
+                    if _rg_wrong:
+                        reason = (
+                            f"RANGE half-gate: {setup.direction} from "
+                            f"{'upper' if _rg_fib >= 0.5 else 'lower'} half "
+                            f"(fib={_rg_fib:.2f}, HTF neutral)"
+                        )
+                        _funnel.log_gate(symbol, timeframe, "range_half", "BLOCKED", reason)
+                        trace.blocked("range_half", reason)
+                        trace.set_version(VERSION, _config_snapshot)
+                        await trace.save(db)
+                        return None
+                _funnel.log_gate(symbol, timeframe, "range_half", "PASS")
+                trace.passed("range_half")
+            except Exception as e:
+                logger.debug(f"RANGE half-gate failed for {symbol} {timeframe}: {e}")
 
         # ═══ Phase 1.5: Trade Plan (built earlier, before overrides) ═══
         # `trade_plan`, `sl`, `tp`, `sl_source`, `entry_price` are set above
@@ -956,6 +1094,19 @@ async def scan_symbol_v2(symbol: str, timeframe: str, notify_callback, blocked_c
             htf_penalty=_htf_bias_penalty,
             mtf_aligned=mtf_aligned,
         )
+
+        # Double Sweep (spec v2.4): a second sweep of the same level within a
+        # short window is a stronger reversal signal — small additive P(TP)
+        # boost, still capped at 0.85 by estimate_p_tp's ceiling.
+        if config.liquidity.double_sweep_enabled and sweeps:
+            _want = "bullish" if setup.direction == "buy" else "bearish"
+            if any(s.type == _want and s.sweep_count >= 2 for s in sweeps):
+                p_tp = min(0.85, p_tp + config.liquidity.double_sweep_boost_p_tp)
+                confidence = min(0.85, p_tp)
+                logger.debug(
+                    f"Double Sweep boost {symbol} {timeframe}: +"
+                    f"{config.liquidity.double_sweep_boost_p_tp:.2f} → P(TP)={p_tp:.1%}"
+                )
 
         logger.info(
             f"Probability (inline): P(TP)={p_tp:.1%} | "
@@ -1149,6 +1300,11 @@ async def scan_symbol_v2(symbol: str, timeframe: str, notify_callback, blocked_c
             await trace.save(db)
             return None
         trace.passed("portfolio_admission")
+
+        # is_swept (spec v2.4): signal emitted — mark the causal sweep level
+        # dead so a later sweep of the same level cannot re-enter for TTL bars.
+        if config.trading.swept_level_dedup and sweeps:
+            await _mark_swept_levels(symbol, timeframe, sweeps, setup.direction)
 
         trace.set_signal(
             signal_type=result.signal.value,

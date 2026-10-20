@@ -182,6 +182,13 @@ class TradingConfig:
     # Проскальзывание (% от цены) — 0.05% по умолчанию
     slippage_pct: float = float(os.getenv("SLIPPAGE_PCT", "0.05"))
 
+    # ─── is_swept (spec v2.4) ──────────────────────────────────────────
+    # Персистентный дедуп сбитых уровней: уровень, с которого уже вышел
+    # сигнал, блокируется на swept_level_ttl_bars (в барах ТФ).
+    swept_level_dedup: bool = os.getenv("SWEPT_LEVEL_DEDUP", "true").lower() == "true"
+    swept_level_ttl_bars: int = int(os.getenv("SWEPT_LEVEL_TTL_BARS", "50"))
+    swept_level_tolerance_pct: float = float(os.getenv("SWEPT_LEVEL_TOLERANCE_PCT", "0.15"))
+
     # ─── Partial TP (двухступенчатый тейк) ─────────────────────────────
     # TP1 = partial_tp_level дистанции entry→TP: фиксируется partial_tp_share
     # позиции, стоп переносится в безубыток (entry). Остаток идёт в TP2 (= TP).
@@ -298,6 +305,17 @@ class LiquidityConfig:
     sweep_strength_high_volume: float = float(os.getenv("SWEEP_STRENGTH_HIGH_VOLUME", "0.3"))
     sweep_strength_delta_aligned: float = float(os.getenv("SWEEP_STRENGTH_DELTA_ALIGNED", "0.2"))
     sweep_strength_displacement: float = float(os.getenv("SWEEP_STRENGTH_DISPLACEMENT", "0.2"))
+
+    # ─── Double Sweep (spec v2.4) ──────────────────────────────────────
+    # Второй свип того же уровня за короткое окно = усиление (усилитель,
+    # не гейт). Включает подсчёт sweep_count в detect_sweeps.
+    double_sweep_enabled: bool = os.getenv("DOUBLE_SWEEP_ENABLED", "true").lower() == "true"
+    # Окно (в барах) между свипами одного уровня для признания «двойным»
+    double_sweep_window_bars: int = int(os.getenv("DOUBLE_SWEEP_WINDOW_BARS", "20"))
+    # Допуск «один и тот же уровень» (% от цены уровня)
+    double_sweep_level_tol_pct: float = float(os.getenv("DOUBLE_SWEEP_LEVEL_TOL_PCT", "0.1"))
+    # Буст P(TP) за двойной свип (аддитивный, cap остаётся 0.85)
+    double_sweep_boost_p_tp: float = float(os.getenv("DOUBLE_SWEEP_BOOST_P_TP", "0.05"))
 
     # ─── Order Blocks ────────────────────────────────────────────────────
     # Минимальный % displacement для OB
@@ -731,6 +749,14 @@ class AppConfig:
     # OFF by default: A/B показал ухудшение (PF 1.28→0.91). Пересмотреть после 500+ live-сделок.
     premium_discount: bool = os.getenv("PREMIUM_DISCOUNT", "false").lower() == "true"
 
+    # ─── RANGE half-gate (spec v2.4) ───────────────────────────────────
+    # В RANGE-режиме (HTF neutral) не лонг из верхней половины диапазона
+    # (fib_level >= 0.5) и не шорт из нижней (fib_level < 0.5). Уже в
+    # тренде (HTF bullish/bearish) не применяется — там fib не релевантен.
+    # OFF по умолчанию: узкий, таргетированный гейт (в отличие от общего
+    # premium_discount, который A/B показал вредным). A/B-тестить отдельно.
+    range_half_gate: bool = os.getenv("RANGE_HALF_GATE", "false").lower() == "true"
+
     # ─── Feature Flags (Phase 3 — signal-recovery diagnostics) ─────────
     # Each flag defaults to the CURRENT live behavior; flipping it changes gating.
     # See docs/reports for the diagnosis that motivated these switches.
@@ -740,6 +766,11 @@ class AppConfig:
     # P(TP) by `htf_bias_continuation_penalty`, letting the Probability/Risk layer decide.
     # (This wires the previously-unused `htf_hard_gate` flag to the continuation gate.)
     htf_bias_continuation_penalty: float = float(os.getenv("HTF_BIAS_CONTINUATION_PENALTY", "0.85"))
+    # В RANGE (HTF neutral) нет тренда для продолжения — continuation-сетапы
+    # структурно бессмысленны. True = блокировать continuation при neutral HTF
+    # (reversal остаётся). OFF по умолчанию: сохраняет текущее поведение
+    # (neutral = свободный проход для обоих типов). A/B-тестить отдельно.
+    htf_range_block_continuation: bool = os.getenv("HTF_RANGE_BLOCK_CONTINUATION", "false").lower() == "true"
     # Require price to be inside the OB/FVG entry zone before emitting a signal. True stops
     # the bot chasing entries at candle close; False keeps current behavior (entry_armed is
     # soft / log-only). Default False preserves live behavior.
@@ -1120,6 +1151,7 @@ def build_config_snapshot() -> str:
         "partial_tp_share": config.trading.partial_tp_share,
         "symbol_overrides": config.trading.symbol_overrides,
         "max_sweep_age_bars": config.pattern_engine.max_sweep_age_bars,
+        "double_sweep_enabled": config.liquidity.double_sweep_enabled,
         "max_bos_age_bars": config.pattern_engine.max_bos_age_bars,
         "max_fvg_age_candles": config.pattern_engine.max_fvg_age_candles,
         "poi_entry_enabled": config.pattern_engine.poi_entry_enabled,
@@ -1127,6 +1159,8 @@ def build_config_snapshot() -> str:
         "htf_bias_v2": config.htf_bias_v2,
         "htf_hard_gate": config.htf_hard_gate,
         "htf_bias_continuation_penalty": config.htf_bias_continuation_penalty,
+        "htf_range_block_continuation": config.htf_range_block_continuation,
+        "range_half_gate": config.range_half_gate,
         "require_entry_zone": config.require_entry_zone,
         "min_p_tp": config.min_p_tp,
         "execution_model": config.execution_model,
@@ -1135,5 +1169,7 @@ def build_config_snapshot() -> str:
         "outcome_ttl_days": config.outcome_ttl_days,
         "signal_cooldown_minutes": config.signal_cooldown_minutes,
         "signal_cooldown_tf_multiplier": config.signal_cooldown_tf_multiplier,
+        "swept_level_dedup": config.trading.swept_level_dedup,
+        "swept_level_ttl_bars": config.trading.swept_level_ttl_bars,
     }
     return _json.dumps(snapshot, sort_keys=True)
