@@ -40,19 +40,24 @@ def first_touch(signal, bars, created_at, now, current_price, sl=None, tp=None):
     return False, False, current_price, current_price
 
 
-async def load_outcome_window(client, signal, outcome, now):
+async def load_outcome_window(client, signal, outcome, now, start_ms=None):
     """Read every available minute from the last check, with overlap.
 
     Missing minutes (rate-limit, exchange gap, deleted candles) no longer abort
     the load: the cursor jumps forward over the hole and the gap is reported.
     A hard failure only happens when the exchange returns nothing at all —
     outcome_tracker then falls back to ticker-only evaluation.
+
+    start_ms (P0.1): явная левая граница окна от processed_through/resume_from
+    курсора исполнения. Без неё — прежний расчёт от checked_at/created_at
+    (обратная совместимость).
     """
     created_at = as_utc(signal.created_at)
     checked_at = as_utc(outcome.checked_at) if outcome.checked_at else created_at
-    # Include a full entry-minute only when entry coincides with its opening.
-    start_ms = max(ceil(created_at.timestamp() / 60) * 60000,
-                   floor(min(checked_at, now).timestamp() / 60) * 60000)
+    if start_ms is None:
+        # Include a full entry-minute only when entry coincides with its opening.
+        start_ms = max(ceil(created_at.timestamp() / 60) * 60000,
+                       floor(min(checked_at, now).timestamp() / 60) * 60000)
     last_ms = floor(now.timestamp() / 60) * 60000
     bars: list = []
     gap_minutes = 0

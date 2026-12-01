@@ -1,6 +1,12 @@
 """
 scheduler/outcome_tracker.py — Фоновый трекинг закрытия сигналов (SL/TP/TTL).
 
+P0.1 (ревизия Astra 1.1): события вычисляет чистый обработчик
+`execution.exits.walk_outcome_events`, адаптер применяет их ОДНОЙ транзакцией
+(db.apply_outcome_events). Курсор processed_through отделён от времени
+события (effective_at) и от времени обработки (checked_at/partial_at/closed_at
+— их прежняя семантика сохранена, Q2).
+
 PnL is calculated AFTER costs:
 - Exchange commission (taker fee, both sides)
 - Slippage (both sides)
@@ -19,7 +25,25 @@ from loguru import logger
 from data.exchange_client import exchange_client
 from storage.database import db
 from config.settings import config
-from scheduler.outcome_window import first_touch, load_outcome_window
+from scheduler.outcome_window import load_outcome_window
+from execution.exits import (
+    EXECUTION_POLICY_VERSION,
+    KIND_BE,
+    KIND_EXPIRED,
+    KIND_GAP,
+    KIND_PARTIAL,
+    KIND_SL,
+    KIND_TP2,
+    TERMINAL_KINDS,
+    Observation,
+    OutcomeState,
+    TradeSpec,
+    WalkEvent,
+    WalkPolicy,
+    as_utc,
+    ceil_to_minute,
+    walk_outcome_events,
+)
 
 
 OUTCOME_CHECK_INTERVAL_SECONDS = int(
@@ -48,6 +72,22 @@ WINDOW_FAILURE_LIMIT = int(os.getenv("OUTCOME_WINDOW_FAILURE_LIMIT", "3"))
 # concurrent async access (race condition between check_open_outcomes
 # and parallel scanner tasks).
 _symbol_tracker_lock = asyncio.Lock()
+
+# kind события → публичный статус (явный маппинг, п.3.3 ревизии)
+_STATUS_BY_KIND = {
+    KIND_SL: "HIT_SL",
+    KIND_BE: "HIT_BE",
+    KIND_TP2: "HIT_TP",
+    KIND_EXPIRED: "EXPIRED",
+}
+
+
+def _aware(value) -> datetime | None:
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
 
 
 async def _send_close_notification(
@@ -172,23 +212,36 @@ def _combined_pnl(
     partial_share: float,
     resolved_at: datetime,
     created_at: datetime,
+    batch_partial: tuple | None = None,
 ) -> tuple[float, float]:
     """(gross, net) по всей позиции: доля, зафиксированная на TP1, + остаток.
 
     До частичной фиксации (partial_at is None) — ровно то же, что
     _calculate_net_pnl для полной позиции.
+
+    batch_partial=(price, share, effective_at) — PARTIAL произошёл в ЭТОМ же
+    батче (A08: TP1 и последующий выход внутри одного окна): нога берётся из
+    него, а не из ещё не обновлённой строки outcome.
     """
-    # partial_at приходит из SQLite как naive — нормализуем к aware UTC.
-    resolved_at = resolved_at if resolved_at.tzinfo else resolved_at.replace(tzinfo=timezone.utc)
-    created_at = created_at if created_at.tzinfo else created_at.replace(tzinfo=timezone.utc)
+    # resolved_at приходит из SQLite как naive — нормализуем к aware UTC.
+    resolved_at = _aware(resolved_at)
+    created_at = _aware(created_at)
     gross_rem, net_rem = _calculate_net_pnl(
         signal.signal_type, signal.close_price, exit_price, created_at, resolved_at,
     )
+    if batch_partial is not None:
+        p_price, p_share, p_effective = batch_partial
+        gross_fix, net_fix = _calculate_net_pnl(
+            signal.signal_type, signal.close_price, p_price, created_at,
+            _aware(p_effective),
+        )
+        return (
+            gross_fix * p_share + gross_rem * (1.0 - p_share),
+            net_fix * p_share + net_rem * (1.0 - p_share),
+        )
     if outcome.partial_at is None or outcome.partial_price is None:
         return gross_rem, net_rem
-    partial_at = outcome.partial_at
-    if partial_at.tzinfo is None:
-        partial_at = partial_at.replace(tzinfo=timezone.utc)
+    partial_at = _aware(outcome.partial_at)
     gross_fix, _ = _calculate_net_pnl(
         signal.signal_type, signal.close_price, outcome.partial_price,
         created_at, partial_at,
@@ -221,6 +274,141 @@ def _calculate_excursion(
     return mfe_pct, mae_pct
 
 
+# ─────────────────────────────────────────────────────────────────────────────
+# P0.1: сборка входных данных обработчика и пост-закрытие
+# ─────────────────────────────────────────────────────────────────────────────
+
+def _build_trade_spec(signal, outcome, created: datetime,
+                      deadline: datetime) -> TradeSpec:
+    tp1 = float(signal.tp1) if signal.tp1 is not None else None
+    share = (outcome.partial_share if outcome.partial_share is not None
+             else config.trading.partial_tp_share)
+    return TradeSpec(
+        direction=signal.signal_type,
+        entry=float(signal.close_price),
+        entry_at=created,
+        sl=float(signal.sl),
+        tp2=float(signal.tp),
+        tp1=tp1,
+        partial_share=float(share),
+        ttl_deadline=deadline,
+    )
+
+
+def _state_from_outcome(outcome, created: datetime) -> tuple[OutcomeState, bool]:
+    """Фаза + курсор исхода. Возвращает (state, legacy_init).
+
+    Строка без processed_through (создана до P0.1) инициализируется от
+    checked_at с округлением вверх и флагом legacy_start (п.1.4); пропущенный
+    ранее интервал не объявляется восстановленным.
+    """
+    phase = "AFTER_PARTIAL" if outcome.partial_at is not None else "OPEN"
+    processed_through = _aware(outcome.processed_through)
+    legacy = False
+    if processed_through is None:
+        anchor = _aware(outcome.checked_at) if outcome.checked_at else created
+        processed_through = ceil_to_minute(anchor)
+        legacy = True
+    state = OutcomeState(
+        phase=phase,
+        processed_through=processed_through,
+        resume_from=_aware(outcome.resume_from),
+        policy_version=outcome.execution_policy_version,
+    )
+    return state, legacy
+
+
+def _build_observations(bars, now: datetime, current_price: float,
+                        include_ticker: bool = True) -> list:
+    observations = []
+    for opened, row in bars:
+        try:
+            observations.append(Observation.candle(
+                as_utc(opened),
+                float(row["open"]), float(row["high"]),
+                float(row["low"]), float(row["close"]),
+            ))
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError(f"malformed outcome bar at {opened}: {exc}") from exc
+    # Тикер — точечное наблюдение ПОСЛЕ всех свечей (не перетирает их).
+    # Для истёкшего исхода поздний тикер не участвует в оценке барьеров:
+    # «более поздние бары/наблюдения не улучшают результат истёкшей
+    # позиции» (п.3.2) — закрытие идёт по EXPIRED-фолбэку (п.1.4).
+    if include_ticker:
+        observations.append(Observation.ticker(now, float(current_price)))
+    return observations
+
+
+def _merge_quality(existing: str | None, flags) -> str:
+    parts: set[str] = set()
+    if existing:
+        parts.update(p for p in existing.split(",") if p and p != "ok")
+    parts.update(f for f in flags if f)
+    return ",".join(sorted(parts)) if parts else "ok"
+
+
+def _gap_row(gap: tuple, outcome_id: int, observed_at: datetime) -> dict:
+    start, end = gap
+    return {
+        "event_key": f"{outcome_id}:{KIND_GAP}:"
+                     f"{start.strftime('%Y%m%dT%H%M')}:{end.strftime('%Y%m%dT%H%M')}",
+        "kind": KIND_GAP,
+        "price": None,
+        "share": None,
+        "source": "gap",
+        "bar_open": start,
+        "bar_close": end,
+        "effective_at": start,
+        "observed_at": observed_at,
+        "ambiguous": False,
+        "reason": "missing_minutes",
+    }
+
+
+def _event_row(ev: WalkEvent, outcome_id: int) -> dict:
+    return {
+        "event_key": f"{outcome_id}:{ev.event_key()}",
+        "kind": ev.kind,
+        "price": ev.price,
+        "share": ev.share,
+        "source": ev.source,
+        "bar_open": ev.bar_open,
+        "bar_close": ev.bar_close,
+        "effective_at": ev.effective_at,
+        "observed_at": ev.observed_at,
+        "ambiguous": ev.ambiguous,
+        "reason": ev.reason,
+    }
+
+
+async def _finalize_closed_signal(signal, status: str, net_pnl: float,
+                                  mfe_pct: float, mae_pct: float) -> None:
+    """Побочные обновления после закрытия: excursion, candidate, trace.
+
+    Decision trace обновляются для всех строк сигнала (прежние HIT_TP/HIT_SL
+    брали scalar_one_or_none и терпели ошибку при нескольких трассировках).
+    """
+    await db.update_signal_excursion(signal.id, mfe_pct, mae_pct)
+    try:
+        await db.update_candidate_outcome_by_signal(signal.id, status, net_pnl)
+    except Exception:
+        pass
+    try:
+        from storage.database import DecisionTrace
+        from sqlalchemy import select
+        async with db._session_factory() as session:
+            result = await session.execute(
+                select(DecisionTrace).where(DecisionTrace.signal_id == signal.id)
+            )
+            rows = result.scalars().all()
+            for row in rows:
+                row.outcome = status
+                row.pnl_pct = net_pnl
+            await session.commit()
+    except Exception:
+        pass
+
+
 async def check_open_outcomes() -> None:
     outcomes = await db.get_open_outcomes()
     if not outcomes:
@@ -237,11 +425,20 @@ async def check_open_outcomes() -> None:
             cooldown_until = _symbol_cooldown_until.get(signal.symbol)
         if cooldown_until and now < cooldown_until:
             continue
+
         # Expiry is decided BEFORE the window load: an unreadable window must
         # never keep an expired outcome OPEN — OPEN outcomes eat portfolio
         # risk budget (62% of all scan blocks come from that budget).
-        created_naive = signal.created_at.replace(tzinfo=timezone.utc)
-        is_expired = now - created_naive > timedelta(days=OUTCOME_TTL_DAYS)
+        #
+        # R4: одна effective TTL boundary на адаптер и walker — deadline,
+        # округлённый вверх до минуты (ceil_to_minute, как в walker). Раньше
+        # здесь было now > deadline, и интервал между сроком и его минутной
+        # границей превращал незавершённое окно в преждевременный
+        # degraded-EXPIRED; последняя минута обязана дождаться закрытия.
+        created = _aware(signal.created_at)
+        deadline = created + timedelta(days=OUTCOME_TTL_DAYS)
+        ttl_boundary = ceil_to_minute(deadline)
+        is_expired = now >= ttl_boundary
 
         # Текущая цена через ticker (real-time, не свеча)
         current_price = await exchange_client.fetch_ticker_price(signal.symbol)
@@ -259,40 +456,71 @@ async def check_open_outcomes() -> None:
         async with _symbol_tracker_lock:
             _symbol_fail_count.pop(signal.symbol, None)
 
-        hit_tp = hit_sl = False
-        candle_high = candle_low = float(current_price)
-
-        # Partial TP: до TP1 целевой барьер — TP1, после TP1 стоп перенесён
-        # в безубыток (entry), цель — TP2 (= signal.tp).
-        partial_done = outcome.partial_at is not None
-        entry_price = signal.close_price
-        partial_share = (
-            outcome.partial_share if outcome.partial_share is not None
-            else config.trading.partial_tp_share
-        )
-        if partial_done:
-            eff_sl, eff_tp = entry_price, signal.tp
-        else:
-            eff_sl = signal.sl
-            eff_tp = signal.tp1 if signal.tp1 is not None else signal.tp
-
-        if eff_sl is None or eff_tp is None:
+        if signal.sl is None or signal.tp is None:
             # Нет полного набора барьеров — исход не оцениваем, ждём TTL.
-            await db.touch_outcome_checked(outcome.id, checked_at=now)
+            # checked_at пишется в ОДНОЙ транзакции с остальным состоянием
+            # (R1): отдельный коммит времени обработки до пачки позволял
+            # сбою увести курсор/checked_at вразрез с уже применёнными
+            # данными.
+            await db.apply_outcome_events(
+                outcome.id, [], {"checked_at": now},
+                expected_status="OPEN",
+                expected_has_partial=outcome.partial_at is not None,
+                expected_processed_through=_aware(outcome.processed_through),
+                expected_resume_from=_aware(outcome.resume_from),
+                expected_checked_at=outcome.checked_at,
+                expected_policy_version=outcome.execution_policy_version,
+                expected_quality=outcome.execution_quality,
+            )
             continue
 
+        entry_price = signal.close_price
+        spec = _build_trade_spec(signal, outcome, created, deadline)
+        state, legacy_init = _state_from_outcome(outcome, created)
+        # suppress_partial НЕ ставим от is_expired: свечи этого прохода
+        # ограничены границей TTL, и PARTIAL до неё обязан сохраниться
+        # (п.3.2 «обработать все закрытые минуты до этой границы», T10).
+        # Поздний тикер исключён из наблюдений ниже — от него новых PARTIAL
+        # не бывает.
+        policy = WalkPolicy(observed_at=now)
+        # Окно стартует от КУРСОРА (не от checked_at): касания и сбои не
+        # пропускают минуты (A08, п.1.4).
+        start_dt = max(state.coverage_base, ceil_to_minute(created))
+
+        failures = _window_failures.get(outcome.id, 0)
+        walk_result = None
+        window_ok = False
+        window_error = None
         try:
-            bars = await load_outcome_window(exchange_client, signal, outcome, now)
-            hit_tp, hit_sl, candle_high, candle_low = first_touch(
-                signal, bars, signal.created_at, now, float(current_price),
-                sl=eff_sl, tp=eff_tp,
+            bars = await load_outcome_window(
+                exchange_client, signal, outcome, now,
+                start_ms=int(start_dt.timestamp() * 1000),
             )
-            _window_failures.pop(outcome.id, None)
         except (ValueError, TypeError, OverflowError) as exc:
-            logger.warning(f"Outcome history incomplete: signal={signal.id}: {exc}")
-            failures = _window_failures.get(outcome.id, 0) + 1
+            window_error = exc
+
+        if window_error is None:
+            try:
+                walk_result = walk_outcome_events(
+                    spec, state,
+                    _build_observations(bars, now, current_price,
+                                        include_ticker=not is_expired),
+                    policy,
+                )
+                window_ok = True
+            except (ValueError, TypeError, OverflowError) as exc:
+                # Невалидные данные окна — не «проверенные данные».
+                window_error = exc
+
+        if window_error is None and walk_result is not None:
+            _window_failures.pop(outcome.id, None)
+        else:
+            failures += 1
             _window_failures[outcome.id] = failures
             if not is_expired and failures < WINDOW_FAILURE_LIMIT:
+                logger.warning(
+                    f"Outcome history incomplete: signal={signal.id}: {window_error}"
+                )
                 continue
             # Ticker-only fallback: the current price is still authoritative
             # for SL/TP, so we only lose the intrabar path (MFE/MAE precision).
@@ -300,156 +528,168 @@ async def check_open_outcomes() -> None:
                 f"Outcome {outcome.id}: ticker-only evaluation "
                 f"(window failed {failures}x, expired={is_expired})"
             )
-            await db.touch_outcome_checked(outcome.id, checked_at=now)
-            price = float(current_price)
-            if signal.signal_type == "BUY":
-                hit_tp, hit_sl = price >= eff_tp, price <= eff_sl
-            else:
-                hit_tp, hit_sl = price <= eff_tp, price >= eff_sl
-            candle_high = candle_low = price
+            # R1: checked_at/курсор/качество/события сохраняются ОДНОЙ
+            # транзакцией в apply_outcome_events ниже — отдельный touch до
+            # пачки при сбое оставлял продвинутый checked_at без событий, и
+            # после рестарта часть истории объявлялась обработанной.
+            try:
+                # Истёкший исход закрывается только EXPIRED-фолбэком ниже:
+                # поздний тикер не участвует в оценке барьеров (п.3.2).
+                fallback_observations = (
+                    [] if is_expired
+                    else [Observation.ticker(now, float(current_price))]
+                )
+                walk_result = walk_outcome_events(
+                    spec, state, fallback_observations, policy,
+                )
+            except (ValueError, TypeError, OverflowError) as exc:
+                logger.warning(
+                    f"Outcome {outcome.id}: ticker-only evaluation failed: {exc}"
+                )
+                continue
 
-        if not partial_done and not is_expired and hit_tp and signal.tp1 is not None:
-            # ── TP1 достигнут: фиксируем долю, стоп → безубыток ──
-            fill_price = signal.tp1 if (
-                (signal.signal_type == "BUY" and candle_high >= signal.tp1) or
-                (signal.signal_type == "SELL" and candle_low <= signal.tp1)
-            ) else float(current_price)
-            _, leg_net = _calculate_net_pnl(
-                signal.signal_type, entry_price, fill_price, created_naive, now,
+        events = list(walk_result.events)
+
+        # TTL fallback: покрытия границы не было (дыра/нечитаемое окно), а
+        # срок вышел — закрываем по доступному тикеру с degraded-флагом
+        # (п.1.4), иначе исход навсегда занимает слот портфеля.
+        ttl_fallback = False
+        if walk_result.new_state.phase != "CLOSED" and is_expired:
+            ttl_fallback = True
+            events.append(WalkEvent(
+                kind=KIND_EXPIRED, price=float(current_price), share=None,
+                source="ticker", bar_open=None, bar_close=None,
+                effective_at=now, observed_at=now, ambiguous=False,
+                reason="ttl_fallback_degraded", seq=len(events),
+            ))
+
+        # ── PnL: нога PARTIAL (в т.ч. из этого батча) + остаток ────────────
+        batch_partial = None
+        partial_pnl_value = None
+        terminal_ev = None
+        for ev in events:
+            if ev.kind == KIND_PARTIAL:
+                _, leg_net = _calculate_net_pnl(
+                    spec.direction, entry_price, ev.price, created, ev.effective_at,
+                )
+                partial_pnl_value = leg_net * ev.share
+                batch_partial = (ev.price, ev.share, ev.effective_at)
+            elif ev.kind in TERMINAL_KINDS:
+                terminal_ev = ev
+
+        share_for_combined = (outcome.partial_share
+                              if outcome.partial_share is not None
+                              else config.trading.partial_tp_share)
+        gross_pnl = net_pnl = None
+        if terminal_ev is not None:
+            gross_pnl, net_pnl = _combined_pnl(
+                signal, outcome, terminal_ev.price, share_for_combined,
+                terminal_ev.effective_at, created,
+                batch_partial=batch_partial,
             )
-            partial_pnl = leg_net * partial_share
-            await db.record_partial(
-                outcome.id, fill_price, partial_pnl, partial_share, checked_at=now,
+
+        # ── Качество данных (кумулятивно, п.1.4) ───────────────────────────
+        new_flags = set(walk_result.quality_flags)
+        # EXPIRED по фолбэку — граница TTL не покрыта свечами: явно
+        # помеченный режим неполных данных (п.1.4, п.3.2).
+        if not window_ok or ttl_fallback:
+            new_flags.add("degraded")
+        if legacy_init:
+            new_flags.add("legacy_start")
+        if any(ev.source == "ticker" for ev in events):
+            new_flags.add("ticker_event")
+        quality = _merge_quality(outcome.execution_quality, new_flags)
+
+        event_rows = [_gap_row(g, outcome.id, now) for g in walk_result.gaps]
+        event_rows += [_event_row(ev, outcome.id) for ev in events]
+
+        updates = {
+            # checked_at/partial_at/closed_at — прежняя семантика «время
+            # обработки»; модельные времена — в *_effective_at (Q2).
+            "checked_at": now,
+            "processed_through": walk_result.processed_through,
+            "resume_from": walk_result.new_state.resume_from,
+            "execution_policy_version": policy.version,
+            "execution_quality": quality,
+        }
+        if batch_partial is not None:
+            b_price, b_share, b_effective = batch_partial
+            updates.update({
+                "partial_at": now,
+                "partial_price": b_price,
+                "partial_pnl_pct": partial_pnl_value,
+                "partial_share": b_share,
+                "partial_effective_at": b_effective,
+            })
+        if terminal_ev is not None:
+            updates.update({
+                "status": _STATUS_BY_KIND[terminal_ev.kind],
+                "close_price": terminal_ev.price,
+                "pnl_pct": net_pnl,
+                "closed_at": now,
+                "closed_effective_at": terminal_ev.effective_at,
+            })
+
+        # ── Атомарное применение пачки (п.1.4 шаг 3) ───────────────────────
+        # Ожидаемые checked_at/версия/качество берутся из ИСХОДНОГО снимка
+        # (get_open_outcomes), по которому рассчитана пачка (R3, P2):
+        # задержанный проход не перезаписывает результат более нового
+        # (например, checked_at и degraded из этого прохода).
+        applied = await db.apply_outcome_events(
+            outcome.id, event_rows, updates,
+            expected_status="OPEN",
+            expected_has_partial=outcome.partial_at is not None,
+            expected_processed_through=_aware(outcome.processed_through),
+            expected_resume_from=_aware(outcome.resume_from),
+            expected_checked_at=outcome.checked_at,
+            expected_policy_version=outcome.execution_policy_version,
+            expected_quality=outcome.execution_quality,
+        )
+        if not applied:
+            logger.warning(
+                f"Outcome {outcome.id}: execution batch skipped — state changed "
+                f"concurrently or events already recorded"
             )
-            logger.info(
-                f"Partial TP: {signal.symbol} {signal.signal_type} -> fixed "
-                f"{partial_share:.0%} at {fill_price} net={partial_pnl:+.2f}% "
-                f"(entry={entry_price}, SL -> breakeven {entry_price}, TP2={signal.tp})"
-            )
-            await _send_partial_notification(signal, fill_price, partial_pnl, entry_price)
             continue
 
-        if hit_tp:
-            # Use TP price as close if candle hit it (better fill estimate)
-            close_price = signal.tp if (
-                (signal.signal_type == "BUY" and candle_high >= signal.tp) or
-                (signal.signal_type == "SELL" and candle_low <= signal.tp)
-            ) else current_price
-            gross_pnl, net_pnl = _combined_pnl(
-                signal, outcome, close_price, partial_share, now, created_naive,
-            )
-            # Calculate MFE/MAE using entry price and candle extremes
+        # Уведомления только о ДЕЙСТВИТЕЛЬНО новых закоммиченных событиях.
+        # Ошибка Telegram не откатывает торговое состояние (п.1.4 шаг 4).
+        for ev in events:
+            if ev.kind == KIND_PARTIAL:
+                logger.info(
+                    f"Partial TP: {signal.symbol} {signal.signal_type} -> fixed "
+                    f"{ev.share:.0%} at {ev.price} net={partial_pnl_value:+.2f}% "
+                    f"(entry={entry_price}, SL -> breakeven {entry_price}, "
+                    f"TP2={signal.tp})"
+                )
+                await _send_partial_notification(
+                    signal, ev.price, partial_pnl_value, entry_price,
+                )
+
+        if terminal_ev is not None:
+            status = _STATUS_BY_KIND[terminal_ev.kind]
+            high = (walk_result.candle_high if walk_result.candle_high is not None
+                    else float(current_price))
+            low = (walk_result.candle_low if walk_result.candle_low is not None
+                   else float(current_price))
             mfe_pct, mae_pct = _calculate_excursion(
-                signal.signal_type, signal.close_price, candle_high, candle_low,
+                spec.direction, entry_price, high, low,
             )
-            await db.close_outcome(outcome.id, "HIT_TP", close_price, net_pnl)
-            await db.update_signal_excursion(signal.id, mfe_pct, mae_pct)
-            try:
-                await db.update_candidate_outcome_by_signal(signal.id, "HIT_TP", net_pnl)
-            except Exception:
-                pass
-            try:
-                from storage.database import DecisionTrace
-                from sqlalchemy import select
-                async with db._session_factory() as session:
-                    result = await session.execute(
-                        select(DecisionTrace).where(DecisionTrace.signal_id == signal.id)
-                    )
-                    trace_row = result.scalar_one_or_none()
-                    if trace_row:
-                        trace_row.outcome = "HIT_TP"
-                        trace_row.pnl_pct = net_pnl
-                        await session.commit()
-            except Exception:
-                pass
-            logger.info(
-                f"Outcome RESOLVED: {signal.symbol} {signal.signal_type} -> HIT_TP "
-                f"at {current_price} gross={gross_pnl:+.2f}% net={net_pnl:+.2f}% "
-                f"(entry={signal.close_price}, SL={signal.sl}, TP={signal.tp})"
-            )
-            await _send_close_notification(signal, "HIT_TP", close_price, net_pnl)
-        elif hit_sl:
-            if partial_done:
-                # Стоп перенесён в безубыток после TP1 — закрываем по entry.
-                status = "HIT_BE"
-                close_price = entry_price
+            await _finalize_closed_signal(signal, status, net_pnl, mfe_pct, mae_pct)
+            if status == "EXPIRED":
+                logger.info(
+                    f"Outcome EXPIRED: signal={signal.id} price={terminal_ev.price} "
+                    f"net={net_pnl:+.2f}% mfe={mfe_pct:.2f}% mae={mae_pct:.2f}% "
+                    f"(entry={signal.close_price}, SL={signal.sl}, TP={signal.tp})"
+                )
             else:
-                status = "HIT_SL"
-                # Use SL price as close if candle hit it (better fill estimate)
-                close_price = signal.sl if (
-                    (signal.signal_type == "BUY" and candle_low <= signal.sl) or
-                    (signal.signal_type == "SELL" and candle_high >= signal.sl)
-                ) else current_price
-            gross_pnl, net_pnl = _combined_pnl(
-                signal, outcome, close_price, partial_share, now, created_naive,
-            )
-            # Calculate MFE/MAE using entry price and candle extremes
-            mfe_pct, mae_pct = _calculate_excursion(
-                signal.signal_type, signal.close_price, candle_high, candle_low,
-            )
-            await db.close_outcome(outcome.id, status, close_price, net_pnl)
-            await db.update_signal_excursion(signal.id, mfe_pct, mae_pct)
-            try:
-                await db.update_candidate_outcome_by_signal(signal.id, status, net_pnl)
-            except Exception:
-                pass
-            try:
-                from storage.database import DecisionTrace
-                from sqlalchemy import select
-                async with db._session_factory() as session:
-                    result = await session.execute(
-                        select(DecisionTrace).where(DecisionTrace.signal_id == signal.id)
-                    )
-                    trace_row = result.scalar_one_or_none()
-                    if trace_row:
-                        trace_row.outcome = status
-                        trace_row.pnl_pct = net_pnl
-                        await session.commit()
-            except Exception:
-                pass
-            logger.info(
-                f"Outcome RESOLVED: {signal.symbol} {signal.signal_type} -> {status} "
-                f"at {close_price} gross={gross_pnl:+.2f}% net={net_pnl:+.2f}% "
-                f"(entry={signal.close_price}, SL={signal.sl}, TP={signal.tp}, "
-                f"partial={outcome.partial_at is not None})"
-            )
-            await _send_close_notification(signal, status, close_price, net_pnl)
-        elif is_expired:
-            close_price = float(current_price)
-            gross_pnl, net_pnl = _combined_pnl(
-                signal, outcome, close_price, partial_share, now, created_naive,
-            )
-            mfe_pct, mae_pct = _calculate_excursion(
-                signal.signal_type, signal.close_price, candle_high, candle_low,
-            )
-            await db.close_outcome(outcome.id, "EXPIRED", close_price, net_pnl)
-            await db.update_signal_excursion(signal.id, mfe_pct, mae_pct)
-            try:
-                await db.update_candidate_outcome_by_signal(signal.id, "EXPIRED", net_pnl)
-            except Exception:
-                pass
-            try:
-                from storage.database import DecisionTrace
-                from sqlalchemy import select
-                async with db._session_factory() as session:
-                    rows = (await session.execute(
-                        select(DecisionTrace).where(DecisionTrace.signal_id == signal.id)
-                    )).scalars().all()
-                    for row in rows:
-                        row.outcome = "EXPIRED"
-                        row.pnl_pct = net_pnl
-                    await session.commit()
-            except Exception:
-                pass
-            _window_failures.pop(outcome.id, None)
-            logger.info(
-                f"Outcome EXPIRED: signal={signal.id} price={close_price} "
-                f"net={net_pnl:+.2f}% mfe={mfe_pct:.2f}% mae={mae_pct:.2f}% "
-                f"(entry={signal.close_price}, SL={signal.sl}, TP={signal.tp})"
-            )
-            await _send_close_notification(signal, "EXPIRED", close_price, net_pnl)
-        else:
-            await db.touch_outcome_checked(outcome.id, checked_at=now)
+                logger.info(
+                    f"Outcome RESOLVED: {signal.symbol} {signal.signal_type} -> {status} "
+                    f"at {terminal_ev.price} gross={gross_pnl:+.2f}% net={net_pnl:+.2f}% "
+                    f"(entry={signal.close_price}, SL={signal.sl}, TP={signal.tp}, "
+                    f"partial={batch_partial is not None or outcome.partial_at is not None})"
+                )
+            await _send_close_notification(signal, status, terminal_ev.price, net_pnl)
 
 
 async def outcome_tracker_loop() -> None:

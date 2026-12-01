@@ -25,6 +25,8 @@ config/
   logger.py                 # loguru (console + bot.log + logs/logs.txt + error sink)
 data/
   exchange_client.py        # ccxt (sync в run_in_executor), _symbol_map (swap), drop последней свечи; fetch_ohlcv(drop_last, end_time) — endTime для истории
+execution/
+  exits.py                  # P0.1: чистый обработчик исхода walk_outcome_events (TP1→BE/SL/TP2, TTL, пропуски, тикер, open-точка свечи, валидация входа до событий); никаких БД/сети
 storage/
   database.py               # SQLite (Signal, DecisionTrace, cooldown, outcomes, candidates)
   trace.py                  # DecisionTraceBuilder; GATE_ORDER (:31-35), FEATURE_KEYS
@@ -32,7 +34,7 @@ scheduler/
   scanner.py                # scan_symbol_v2 (production), run_scan_cycle, воронка гейтов
   tasks.py                  # APScheduler (scan_all_tfs каждые 15 мин, daily_report 00:05 UTC, update_history_cache */15)
   shadow.py                 # shadow-режим (SHADOW_ENABLED=true) — A/B сравнение
-  outcome_tracker.py        # закрытие сигналов (SL/TP/EXPIRED), PnL после издержек
+  outcome_tracker.py        # закрытие сигналов (SL/TP/EXPIRED), адаптер walk_outcome_events, курсор/журнал событий, PnL после издержек
   circuit_breaker.py        # 3 убытка → пауза 30 мин
 strategy/
   pattern_engine.py         # ICTSetup: reversal (sweep/displacement/MSS/OB/FVG), continuation (BOS)

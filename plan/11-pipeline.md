@@ -189,6 +189,13 @@ Pattern Engine → Feature Builder → Probability Engine → Risk Engine → Te
 
 - `save_signal` → execution snapshot (entry_price_source CLOSE, spread, atr, tick_size).
 - `outcome_tracker.py`: SL/TP/EXPIRED; PnL после издержек (комиссия×2 + slippage×2 + funding).
+  Ядро — чистый обработчик `execution/exits.py::walk_outcome_events` (P0.1):
+  последовательно TP1→BE/TP2 без остановки на PARTIAL, правило касаний
+  одной минуты (п.1.3 Astra 1.1), open свечи — первая точка с известным
+  временем (R2), строгая валидация входа до выпуска событий (R5), курсор
+  `processed_through`/`resume_from`, события в журнале `outcome_events`,
+  пачка применяется атомарно условным UPDATE с `rowcount=1` (R3),
+  TTL-граница единая `ceil(deadline)` (R4).
 - Partial TP: `tp1 = entry + (tp-entry) × PARTIAL_TP_LEVEL` → касание TP1 фиксирует
   `PARTIAL_TP_SHARE` позиции и переносит стоп в безубыток; дальше `HIT_BE` (безубыток)
   или `HIT_TP` (TP2, суммарный PnL обеих долей). Сигналы без `tp1` — без изменений.

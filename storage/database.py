@@ -5,13 +5,32 @@ import json
 import os
 from datetime import datetime, timezone, timedelta
 from typing import Optional, List
-from sqlalchemy import Column, Integer, String, Float, DateTime, Boolean, Text, select, desc, delete, ForeignKey, text
+from sqlalchemy import Column, Integer, String, Float, DateTime, Boolean, Text, select, desc, delete, ForeignKey, text, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession
 from sqlalchemy.orm import declarative_base, sessionmaker
 from loguru import logger
 from config.settings import config
 
 Base = declarative_base()
+
+
+def _initial_cursor(created: Optional[datetime]) -> Optional[datetime]:
+    """Начальный курсор обработки исхода (P0.1, R1).
+
+    Первая минута, доступная для обработки: created_at, округлённый вверх
+    до минуты. Общий helper для ВСЕХ реальных путей создания outcome —
+    `create_outcome` и `save_signal_with_risk`: окно истории стартует от
+    курсора, а не от checked_at, поэтому сбой не может пропустить минуты.
+    Строки без курсора (созданные до P0.1) инициализируются в трекере с
+    флагом legacy_start — без массового backfill (п.0.2 плана).
+    """
+    if created is None:
+        return None
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=timezone.utc)
+    floored = created.replace(second=0, microsecond=0)
+    return floored if floored == created else floored + timedelta(minutes=1)
 
 
 class Signal(Base):
@@ -96,10 +115,51 @@ class SignalOutcome(Base):
     checked_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
     # Partial TP: зафиксированная доля — outcome остаётся OPEN до TP2/безубытка
+    # partial_at/checked_at/closed_at — СЕМАНТИКА ВРЕМЕНИ ОБРАБОТКИ сохранена
+    # (Q2 ревизии 1.1): старые потребители продолжают работать как раньше.
     partial_at = Column(DateTime, nullable=True)
     partial_price = Column(Float, nullable=True)
     partial_pnl_pct = Column(Float, nullable=True)  # net PnL зафиксированной доли
     partial_share = Column(Float, nullable=True)    # доля позиции (0.5 = 50%)
+
+    # ── P0.1 (ревизия Astra 1.1, п.1.4): аддитивные поля исполнения ────────
+    # Модельные (рыночные) времена — отделены от времени обработки.
+    partial_effective_at = Column(DateTime, nullable=True)  # закрытие минуты TP1
+    closed_effective_at = Column(DateTime, nullable=True)   # закрытие минуты выхода
+    # Правая исключающая граница обработанных минут (пропуски — в журнале GAP).
+    processed_through = Column(DateTime, nullable=True)
+    # Начало следующего запроса после принятого пропуска; не подменяет
+    # подтверждённое покрытие processed_through.
+    resume_from = Column(DateTime, nullable=True)
+    execution_policy_version = Column(String(20), nullable=True)
+    execution_quality = Column(String(120), nullable=True)  # "ok" / флаги через запятую
+
+
+class OutcomeEvent(Base):
+    """Журнал событий исполнения исхода (P0.1).
+
+    Одна строка = одно событие с устойчивым ключом: повторная запись той же
+    пачки (гонка/рестарт) отсекается уникальностью event_key, а транзакция
+    гарантирует «либо вся пачка, либо ничего».
+    """
+    __tablename__ = "outcome_events"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    outcome_id = Column(
+        Integer, ForeignKey("signal_outcomes.id"), nullable=False, index=True
+    )
+    event_key = Column(String(160), nullable=False, unique=True)
+    kind = Column(String(20), nullable=False)       # PARTIAL/SL/BE/TP2/EXPIRED/GAP
+    price = Column(Float, nullable=True)            # уровень барьера (GAP → NULL)
+    share = Column(Float, nullable=True)            # доля для PARTIAL
+    source = Column(String(10), nullable=False)     # candle | ticker | gap
+    bar_open = Column(DateTime, nullable=True)
+    bar_close = Column(DateTime, nullable=True)
+    effective_at = Column(DateTime, nullable=True)  # модельное время события
+    observed_at = Column(DateTime, nullable=False)  # когда данные получены
+    ambiguous = Column(Boolean, default=False, nullable=False)
+    reason = Column(String(200), nullable=True)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
 
 class SignalCandidate(Base):
@@ -388,6 +448,27 @@ class Database:
                     await conn.commit()
                     logger.info(f"Migration: added signal_outcomes.{col_name}")
 
+            # ── P0.1: аддитивные поля исполнения (ревизия Astra 1.1) ───────
+            # Только ADD COLUMN, без UPDATE/backfill старых строк (п.0.2 плана).
+            result = await conn.execute(
+                text("PRAGMA table_info(signal_outcomes)")
+            )
+            p01_columns = [row[1] for row in result.fetchall()]
+            for col_name, col_type in {
+                "partial_effective_at": "DATETIME",
+                "closed_effective_at": "DATETIME",
+                "processed_through": "DATETIME",
+                "resume_from": "DATETIME",
+                "execution_policy_version": "VARCHAR(20)",
+                "execution_quality": "VARCHAR(120)",
+            }.items():
+                if col_name not in p01_columns:
+                    await conn.execute(
+                        text(f"ALTER TABLE signal_outcomes ADD COLUMN {col_name} {col_type}")
+                    )
+                    await conn.commit()
+                    logger.info(f"Migration: added signal_outcomes.{col_name}")
+
             # signals.confidence_v2_pct + confidence_v2_factors
             result = await conn.execute(
                 text("PRAGMA table_info(signals)")
@@ -579,7 +660,13 @@ class Database:
             signal = Signal(**values)
             session.add(signal)
             await session.flush()
-            session.add(SignalOutcome(signal_id=signal.id, status="OPEN", risk_pct=risk_pct))
+            # R1: production-путь создания тоже инициализирует курсор — иначе
+            # даже новый live-сигнал первый проход идёт как legacy от
+            # checked_at и история после сбоя теряется (общий helper).
+            session.add(SignalOutcome(
+                signal_id=signal.id, status="OPEN", risk_pct=risk_pct,
+                processed_through=_initial_cursor(signal.created_at or now),
+            ))
             if cooldown is None:
                 session.add(BotSetting(key=key, value=now.isoformat(), updated_at=now))
             else:
@@ -1248,8 +1335,21 @@ class Database:
             return result.scalar_one_or_none()
 
     async def create_outcome(self, signal_id: int, risk_pct: float = 0.0) -> "SignalOutcome":
+        """Создать исход с начальным курсором обработки (P0.1).
+
+        Курсор считает общий helper `_initial_cursor` (см. также
+        save_signal_with_risk, R1): окно истории стартует от курсора, а не
+        от checked_at, поэтому касания/сбои не пропускают минуты. Строки
+        без курсора (созданные до P0.1) инициализируются в трекере с флагом
+        legacy_start — без массового backfill (п.0.2 плана).
+        """
+        signal = await self.get_signal(signal_id)
+        cursor = _initial_cursor(signal.created_at if signal is not None else None)
         async with self._session_factory() as session:
-            outcome = SignalOutcome(signal_id=signal_id, status="OPEN", risk_pct=risk_pct)
+            outcome = SignalOutcome(
+                signal_id=signal_id, status="OPEN", risk_pct=risk_pct,
+                processed_through=cursor,
+            )
             session.add(outcome)
             await session.commit()
             await session.refresh(outcome)
@@ -1346,6 +1446,129 @@ class Database:
             observed = checked_at if checked_at is not None else now
             row.checked_at = observed if observed.tzinfo else observed.replace(tzinfo=timezone.utc)
             await session.commit()
+
+    async def apply_outcome_events(
+        self,
+        outcome_id: int,
+        events: List[dict],
+        updates: dict,
+        *,
+        expected_status: str = "OPEN",
+        expected_has_partial: bool = False,
+        expected_processed_through: Optional[datetime] = None,
+        expected_resume_from: Optional[datetime] = None,
+        expected_checked_at: Optional[datetime] = None,
+        expected_policy_version: Optional[str] = None,
+        expected_quality: Optional[str] = None,
+    ) -> bool:
+        """Атомарно применить пачку событий исполнения (P0.1, п.1.4 шаг 3).
+
+        Конкурентный допуск на уровне БД (R3): последовательность
+        «прочитать состояние → проверить → записать» защищена условным
+        UPDATE по ПРОЧИТАННЫМ значениям (status, partial_at,
+        processed_through, resume_from, версия политики, checked_at,
+        execution_quality) с проверкой rowcount=1. Пока одна пачка не
+        закоммичена, вторая не может ни пройти проверку, ни записать
+        изменения: SQLite сериализует писателей через блокировку
+        транзакции, PostgreSQL — через row lock.
+
+        Связь со СНИМКОМ АДАПТЕРА (R3, P2): расчёт пачки начинается с
+        `get_open_outcomes()` в трекере, поэтому все expected_* значения
+        передаются из ЭТОГО исходного снимка, а не берутся заново из
+        внутреннего чтения. Предпроверки сверяют текущее состояние БД со
+        снимком (включая checked_at/версию политики/качество), затем SQL
+        CAS повторяет те же поля в WHERE: устаревшая пачка получает False
+        и не перезаписывает результат более нового прохода (например, не
+        откатывает checked_at и не теряет накопленный degraded). Дефолт
+        None — это конкретное ожидаемое NULL, а не «пропустить проверку».
+
+        Уже известный конкурентный результат (False) остаётся для дубликата
+        event_key: он откатывает ВСЮ транзакцию («либо вся пачка, либо
+        ничего»). Откат processed_through на минуту (PARTIAL по тикеру
+        осознанно возвращает курсор на минуту фиксации, п.1.4) — легитимное
+        состояние именно ЭТОЙ пачки: его защищает read-check + CAS, а не
+        запрет обратного движения.
+
+        events — строки журнала OutcomeEvent (без outcome_id);
+        updates — колонки signal_outcomes, которые выставляются в этой же
+        транзакции (status/close_price/pnl/курсор/качество и т.д.).
+
+        Возвращает True только если эта пачка записана именно этим вызовом;
+        False — состояние изменилось с момента снимка (гонка) или ключи
+        повторились.
+        """
+
+        def _aware(value: Optional[datetime]) -> Optional[datetime]:
+            if value is None:
+                return None
+            if value.tzinfo is None:
+                return value.replace(tzinfo=timezone.utc)
+            return value.astimezone(timezone.utc)
+
+        def _eq(column, value):
+            # Условие сравнивает значение «как оно прочитано из БД».
+            return column.is_(None) if value is None else column == value
+
+        async with self._session_factory() as session:
+            try:
+                result = await session.execute(
+                    select(SignalOutcome).where(SignalOutcome.id == outcome_id)
+                )
+                row = result.scalar_one_or_none()
+                if row is None or row.status != expected_status:
+                    return False
+                if (row.partial_at is not None) != expected_has_partial:
+                    return False
+                if _aware(row.processed_through) != _aware(expected_processed_through):
+                    return False
+                if _aware(row.resume_from) != _aware(expected_resume_from):
+                    return False
+                # Снимок адаптера: пачка рассчитана по ним — если другой
+                # проход уже изменил эти поля, расчёт устарел (R3, P2).
+                if _aware(row.checked_at) != _aware(expected_checked_at):
+                    return False
+                if row.execution_policy_version != expected_policy_version:
+                    return False
+                if row.execution_quality != expected_quality:
+                    return False
+                guarded = await session.execute(
+                    update(SignalOutcome)
+                    .where(
+                        SignalOutcome.id == outcome_id,
+                        _eq(SignalOutcome.status, row.status),
+                        _eq(SignalOutcome.partial_at, row.partial_at),
+                        _eq(SignalOutcome.processed_through, row.processed_through),
+                        _eq(SignalOutcome.resume_from, row.resume_from),
+                        _eq(SignalOutcome.execution_policy_version,
+                            row.execution_policy_version),
+                        _eq(SignalOutcome.checked_at, row.checked_at),
+                        _eq(SignalOutcome.execution_quality,
+                            row.execution_quality),
+                    )
+                    .values(**updates)
+                    .execution_options(synchronize_session=False)
+                )
+                if guarded.rowcount != 1:
+                    await session.rollback()
+                    logger.warning(
+                        f"apply_outcome_events: concurrent state change for "
+                        f"outcome {outcome_id} — batch rejected"
+                    )
+                    return False
+                for ev in events:
+                    session.add(OutcomeEvent(outcome_id=outcome_id, **ev))
+                await session.commit()
+                return True
+            except IntegrityError:
+                await session.rollback()
+                logger.warning(
+                    f"apply_outcome_events: duplicate event key for outcome "
+                    f"{outcome_id} — batch rolled back"
+                )
+                return False
+            except Exception:
+                await session.rollback()
+                raise
 
     async def update_signal_excursion(
         self, signal_id: int, mfe_pct: float, mae_pct: float
