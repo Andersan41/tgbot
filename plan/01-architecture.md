@@ -49,7 +49,8 @@ strategy/
   scenario_memory.py        # Expected vs Observed; record_expected/record_observation/record_outcome
   scenario_invalidator.py   # инвалидация сценариев (BOS broken, OB mitigated, FVG filled)
   trade_thesis.py           # lifecycle forming→…→closed / failed/expired
-  trade_plan.py             # TradePlan + TargetScore
+  trade_plan.py             # TradePlan + TargetScore (+ P1.1 setup_contract)
+  setup_contract.py         # P1.1: контракт сетапа — причинный уровень, свежий триггер, зона OB/FVG, основание отмены; ref-IDs
   entry_trigger.py          # TriggerResult, proximity/spread
   weight_manager.py         # корректировка P(TP) по empirical stats (Rec 4b)
   market_thesis_engine.py   # DAG-движок, LiquidityGraph, HeuristicTransitionModel

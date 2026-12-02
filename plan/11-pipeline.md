@@ -132,7 +132,13 @@ Pattern Engine → Feature Builder → Probability Engine → Risk Engine → Te
 - Phase 1.4: setup-specific gates (reversal/continuation) + symbol overrides
 - Phase 1.44: SMT divergence (soft)
 - Phase 1.45: HTF Bias V2 + Premium/Discount
-- Phase 1.5: SL/TP (invalidation.py, risk/dynamic_risk.py structural)
+- Phase 1.5: SL/TP (invalidation.py, risk/dynamic_risk.py structural). P1.1: Trade
+  Engine прикрепляет к TradePlan `setup_contract` (`strategy/setup_contract.py`) —
+  причинный sweep/BOS (тот же `select_causal_sweep`, что в Pattern Engine),
+  свежий триггер с возрастом/fresh, конкретная зона OB/FVG подтверждения и
+  основание отмены из `Invalidation`; стабильные `ref`-ID для trace (P1.5).
+  Полнота контракта (`contract_complete`) фиксируется, но гейтом пока не является
+  (жёсткость — решение P2 после A/B).
 - Phase 1.6: Hypothesis Engine (decision_engine, 12 narrative types)
 - Phase 1.65: Scenario Engine (shadow) + weight_manager.adjust (Rec 4b)
 - Phase 2: Feature Builder

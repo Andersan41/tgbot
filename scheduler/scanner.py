@@ -671,6 +671,7 @@ async def scan_symbol_v2(symbol: str, timeframe: str, notify_callback, blocked_c
             fvgs=fvgs,
             df=_df_clean,
             timeframe=timeframe,
+            setup=setup,
         )
 
         sl = trade_plan.sl
@@ -716,6 +717,7 @@ async def scan_symbol_v2(symbol: str, timeframe: str, notify_callback, blocked_c
                     df=_df_clean,
                     timeframe=timeframe,
                     entry_override=round(_live_price, 8),
+                    setup=setup,
                 )
                 sl = trade_plan.sl
                 tp = trade_plan.tp

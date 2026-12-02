@@ -45,6 +45,7 @@ class TradeEngine:
         timeframe: str = "1h",
         entry_override: Optional[float] = None,
         entry_mode: Literal["market", "limit"] = "market",
+        setup=None,
     ) -> TradePlan:
         """Build a complete trade plan.
 
@@ -52,6 +53,9 @@ class TradeEngine:
 
         entry_override: when provided (e.g. live price), used instead of ind.close.
         FVG proximity check and all structural references use this price.
+        setup: ICTSetup от Pattern Engine (P1.1) — источник причинного
+        триггера/типа сетапа для контракта; без него тип выводится из
+        структуры (MSS → reversal, иначе continuation).
         """
         cfg = config.trading
         entry = entry_override if entry_override and entry_override > 0 else float(ind.close)
@@ -172,6 +176,39 @@ class TradeEngine:
         else:
             sl = round(invalidation.level + sl_buffer, 8)
 
+        # ═══ P1.1: контракт сетапа (причинный уровень/триггер/зона/отмена) ═══
+        # Собирается из ТЕХ ЖЕ объектов, что видел Pattern Engine: для reversal
+        # причинный sweep выбирается тем же select_causal_sweep, для
+        # continuation — конкретный BOS. Не меняет гейты (жёсткость — P2).
+        from strategy.setup_contract import build_setup_contract
+
+        if setup is not None and getattr(setup, "setup_type", None):
+            _contract_type = setup.setup_type
+        else:
+            _contract_type = (
+                "reversal"
+                if getattr(structure, "last_mss", None) is not None
+                else "continuation"
+            )
+        _max_trigger_age = (
+            config.pattern_engine.max_bos_age_bars
+            if _contract_type == "continuation"
+            else config.pattern_engine.max_sweep_age_bars
+        )
+        setup_contract = build_setup_contract(
+            direction=direction,
+            entry_price=entry,
+            timeframe=timeframe,
+            structure=structure,
+            sweeps=sweeps,
+            order_blocks=order_blocks,
+            fvgs=fvgs,
+            invalidation=invalidation,
+            setup=setup,
+            current_index=(len(df) - 1) if df is not None and len(df) else None,
+            max_trigger_age=_max_trigger_age,
+        )
+
         # ═══ SL SAFETY: ensure SL is beyond current candle's wick ═══
         # If the current candle's low already breached the SL, the outcome
         # tracker would immediately resolve it as HIT_SL on the same bar.
@@ -227,6 +264,7 @@ class TradeEngine:
                 invalidation=invalidation,
                 sl=sl,
                 sl_source=invalidation.type,
+                setup_contract=setup_contract,
                 sl_distance_pct=round(final_sl_distance / entry * 100, 2),
                 is_valid=False,
                 rejection_reason=(
@@ -327,6 +365,7 @@ class TradeEngine:
             liquidity_summary=liq_summary,
             is_valid=is_valid,
             rejection_reason=rejection,
+            setup_contract=setup_contract,
         )
 
     def _find_targets(

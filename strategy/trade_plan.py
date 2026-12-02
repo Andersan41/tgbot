@@ -81,6 +81,16 @@ class TradePlan:
     is_valid: bool = False
     rejection_reason: str = ""
 
+    # ── P1.1: контракт сетапа (причинный уровень, триггер, зона, отмена) ──
+    # Заполняется Trade Engine; None — только у планов, собранных в обход него.
+    setup_contract: Optional[object] = None
+
+    @property
+    def contract_complete(self) -> bool:
+        """Все четыре части контракта заданы (P1.1, без изменения гейтов)."""
+        contract = self.setup_contract
+        return bool(contract is not None and getattr(contract, "is_complete", False))
+
     # === Market Thesis Engine fields (new) ===
     market_thesis: Optional[object] = None       # MarketThesis from market_thesis_engine
     liquidity_path: Optional[object] = None      # LiquidityPath from market_thesis_engine
@@ -126,6 +136,30 @@ class TradePlan:
                            f"[{t.type}] RR=1:{t.rr_ratio:.1f}{marker}")
 
         lines.append(f"Final RR: 1:{self.rr_ratio:.1f}")
+
+        if self.setup_contract is not None:
+            contract = self.setup_contract
+            causal = getattr(contract, "causal", None)
+            zone = getattr(contract, "zone", None)
+            trigger = getattr(contract, "trigger", None)
+            if causal is not None:
+                lines.append(
+                    f"Causal: {causal.kind} {causal.ref} "
+                    f"(age={causal.age_bars if causal.age_bars is not None else 'na'})"
+                )
+            if trigger is not None:
+                lines.append(
+                    f"Trigger: {trigger.kind} fresh={trigger.fresh} "
+                    f"(max age={trigger.max_age_bars})"
+                )
+            if zone is not None:
+                lines.append(
+                    f"Zone: {zone.kind} {zone.bottom:.4f}..{zone.top:.4f} [{zone.ref}]"
+                )
+            if not getattr(contract, "is_complete", False):
+                lines.append(
+                    f"Contract incomplete: {', '.join(getattr(contract, 'missing', []))}"
+                )
 
         if self.liquidity_summary:
             lines.append(f"Liquidity: {self.liquidity_summary}")
