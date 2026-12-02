@@ -816,6 +816,15 @@ NEW_COLUMNS = [
     "resume_from",
     "execution_policy_version",
     "execution_quality",
+    # P0.3: замороженные параметры издержек (аддитивно, без backfill)
+    "cost_fee_rate",
+    "cost_slippage_rate",
+    "cost_funding_rate_8h",
+    "cost_market_type",
+    "cost_funding_model",
+    "costs_frozen_at",
+    "gross_pnl_pct",
+    "funding_pct",
 ]
 
 
@@ -856,7 +865,10 @@ class TestMigrationIdempotency:
                 "SELECT status, closed_at, close_price, pnl_pct, checked_at, "
                 "partial_at, partial_price, partial_pnl_pct, partial_share, "
                 "partial_effective_at, closed_effective_at, processed_through, "
-                "resume_from, execution_policy_version, execution_quality "
+                "resume_from, execution_policy_version, execution_quality, "
+                "cost_fee_rate, cost_slippage_rate, cost_funding_rate_8h, "
+                "cost_market_type, cost_funding_model, costs_frozen_at, "
+                "gross_pnl_pct, funding_pct "
                 "FROM signal_outcomes WHERE id = 1"
             ))).fetchone()
 
@@ -877,6 +889,15 @@ class TestMigrationIdempotency:
             assert row[12] is None
             assert row[13] is None
             assert row[14] is None
+            # P0.3: параметры издержек legacy-строки не выдумываются миграцией.
+            assert row[15] is None
+            assert row[16] is None
+            assert row[17] is None
+            assert row[18] is None
+            assert row[19] is None
+            assert row[20] is None
+            assert row[21] is None
+            assert row[22] is None
 
             events_table = (await conn.execute(text(
                 "SELECT name FROM sqlite_master WHERE type='table' "

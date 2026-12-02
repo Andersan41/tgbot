@@ -156,7 +156,7 @@ MARKET_TYPE=swap
 | `SCAN_MINUTES` | `2,17,32,47` |
 | `OUTCOME_CHECK_INTERVAL_SECONDS` | `300` |
 | `OUTCOME_TTL_DAYS` | `7` |
-| `FUNDING_RATE_8H` | `0.0001` |
+| `FUNDING_RATE_8H` | `0.0001` (доля за 8h; замораживается на сделку при создании исхода — изменение влияет только на новые сделки) |
 | `CIRCUIT_BREAKER_LOSS_THRESHOLD` | `3` |
 | `WEB_ENABLED` | `true` |
 | `WEB_PORT` | `3001` |

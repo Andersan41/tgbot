@@ -33,6 +33,27 @@ def _initial_cursor(created: Optional[datetime]) -> Optional[datetime]:
     return floored if floored == created else floored + timedelta(minutes=1)
 
 
+def frozen_cost_values(params=None) -> dict:
+    """Колонки заморозки издержек для создания/дозаписи исхода (P0.3).
+
+    Единый helper: создание исхода (``create_outcome``/
+    ``save_signal_with_risk``) и дозапись legacy-строки в трекере используют
+    одни и те же имена колонок. По умолчанию параметры берутся из
+    config/окружения (``execution.costs.live_cost_params``) — ровно один раз.
+    """
+    if params is None:
+        from execution.costs import live_cost_params
+        params = live_cost_params(config)
+    return {
+        "cost_fee_rate": params.fee_rate,
+        "cost_slippage_rate": params.slippage_rate,
+        "cost_funding_rate_8h": params.funding_rate_8h,
+        "cost_market_type": params.market_type,
+        "cost_funding_model": params.funding_model,
+        "costs_frozen_at": datetime.now(timezone.utc),
+    }
+
+
 class Signal(Base):
     __tablename__ = "signals"
 
@@ -133,6 +154,22 @@ class SignalOutcome(Base):
     resume_from = Column(DateTime, nullable=True)
     execution_policy_version = Column(String(20), nullable=True)
     execution_quality = Column(String(120), nullable=True)  # "ok" / флаги через запятую
+
+    # ── P0.3: замороженные параметры издержек сделки ──────────────────────
+    # Доли (не проценты), фиксируются при СОЗДАНИИ исхода: изменившийся
+    # config не влияет на уже открытую позицию между ногами (план §3.2,
+    # execution/costs.py). NULL у строк, созданных до P0.3, — они получают
+    # параметры из config/окружения один раз и дозаписываются первым
+    # apply_outcome_events (без массового backfill).
+    cost_fee_rate = Column(Float, nullable=True)          # комиссия за сторону
+    cost_slippage_rate = Column(Float, nullable=True)     # slippage за сторону
+    cost_funding_rate_8h = Column(Float, nullable=True)   # funding за 8h
+    cost_market_type = Column(String(20), nullable=True)  # swap/future/spot
+    cost_funding_model = Column(String(20), nullable=True)  # continuous/discrete_8h
+    costs_frozen_at = Column(DateTime, nullable=True)
+    # P0.3: итог сделки в процентах исходного номинала (сверка паритета).
+    gross_pnl_pct = Column(Float, nullable=True)   # до издержек
+    funding_pct = Column(Float, nullable=True)     # положительное = уплачено
 
 
 class OutcomeEvent(Base):
@@ -469,6 +506,30 @@ class Database:
                     await conn.commit()
                     logger.info(f"Migration: added signal_outcomes.{col_name}")
 
+            # ── P0.3: замороженные параметры издержек (аддитивно) ─────────
+            # Только ADD COLUMN, без backfill: legacy-строки получают
+            # параметры из config при первом проходе и дозаписываются.
+            result = await conn.execute(
+                text("PRAGMA table_info(signal_outcomes)")
+            )
+            p03_columns = [row[1] for row in result.fetchall()]
+            for col_name, col_type in {
+                "cost_fee_rate": "FLOAT",
+                "cost_slippage_rate": "FLOAT",
+                "cost_funding_rate_8h": "FLOAT",
+                "cost_market_type": "VARCHAR(20)",
+                "cost_funding_model": "VARCHAR(20)",
+                "costs_frozen_at": "DATETIME",
+                "gross_pnl_pct": "FLOAT",
+                "funding_pct": "FLOAT",
+            }.items():
+                if col_name not in p03_columns:
+                    await conn.execute(
+                        text(f"ALTER TABLE signal_outcomes ADD COLUMN {col_name} {col_type}")
+                    )
+                    await conn.commit()
+                    logger.info(f"Migration: added signal_outcomes.{col_name}")
+
             # signals.confidence_v2_pct + confidence_v2_factors
             result = await conn.execute(
                 text("PRAGMA table_info(signals)")
@@ -666,6 +727,7 @@ class Database:
             session.add(SignalOutcome(
                 signal_id=signal.id, status="OPEN", risk_pct=risk_pct,
                 processed_through=_initial_cursor(signal.created_at or now),
+                **frozen_cost_values(),
             ))
             if cooldown is None:
                 session.add(BotSetting(key=key, value=now.isoformat(), updated_at=now))
@@ -1349,6 +1411,7 @@ class Database:
             outcome = SignalOutcome(
                 signal_id=signal_id, status="OPEN", risk_pct=risk_pct,
                 processed_through=cursor,
+                **frozen_cost_values(),
             )
             session.add(outcome)
             await session.commit()

@@ -27,6 +27,8 @@ data/
   exchange_client.py        # ccxt (sync в run_in_executor), _symbol_map (swap), drop последней свечи; fetch_ohlcv(drop_last, end_time) — endTime для истории
 execution/
   exits.py                  # P0.1: чистый обработчик исхода walk_outcome_events (TP1→BE/SL/TP2, TTL, пропуски, тикер, open-точка свечи, валидация входа до событий); никаких БД/сети
+  costs.py                  # P0.3: общая модель издержек (доли: fee+slippage за сторону, funding за 8h; per-leg стоимость × доля, сумма долей=1); модели continuous/discrete_8h названы явно
+  parity_profile.py         # P0.3: замороженный профиль паритета (CostParams, TTL ceil-минута, MAX_TRADE_DURATION_BARS=0, strict_1m), версия политики
 storage/
   database.py               # SQLite (Signal, DecisionTrace, cooldown, outcomes, candidates)
   trace.py                  # DecisionTraceBuilder; GATE_ORDER (:31-35), FEATURE_KEYS
@@ -87,6 +89,7 @@ monitoring/metrics.py       # Prometheus: signals_total, scan_duration, context_
 backtest/
   engine.py                # CLI backtest: --source live|local (читает 15m-кэш + ресемплинг)
   resampler.py             # resample_ohlcv 15m→1h/2h/4h/1d/1w (pandas 3: '1h','1D','W-MON')
+  minute_parity.py         # P0.3: минутный backtest-адаптер паритета (общий walker+costs, strict 1m, eob censored, net-агрегаты)
   cache_ohlcv.py           # unified parquet-кэш (ohlcv_cache/): boundary-валидация (только закрытые
                            #   бары, UTC/сетка/геометрия), manifest+sha, atomic write + lock,
                            #   verify_unified_file, fetch_full_history / update_history

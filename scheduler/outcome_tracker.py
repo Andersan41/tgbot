@@ -7,10 +7,14 @@ P0.1 (ревизия Astra 1.1): события вычисляет чистый 
 события (effective_at) и от времени обработки (checked_at/partial_at/closed_at
 — их прежняя семантика сохранена, Q2).
 
-PnL is calculated AFTER costs:
-- Exchange commission (taker fee, both sides)
-- Slippage (both sides)
-- Estimated funding cost for perpetuals (0.01% per 8h, scaled by hold time)
+PnL is calculated AFTER costs by the shared model `execution/costs.py`:
+- Exchange commission (taker fee, both sides) + slippage (both sides);
+- estimated funding for perpetuals (continuous hold time, 8h periods).
+Стоимость каждой ноги считается от исходного entry до её effective_at и
+умножается на её долю; сумма долей закрытой позиции = 1 (вход не
+начисляется дважды, funding не идёт на закрытую долю). Параметры
+замораживаются при СОЗДАНИИ исхода (P0.3) и не перечитываются из
+изменившегося config между ногами.
 
 Reliability rules:
 - TTL is evaluated even when the OHLCV window cannot be loaded (ticker fallback
@@ -20,10 +24,11 @@ Reliability rules:
 import asyncio
 import html
 import os
+from dataclasses import dataclass
 from datetime import datetime, timezone, timedelta
 from loguru import logger
 from data.exchange_client import exchange_client
-from storage.database import db
+from storage.database import db, frozen_cost_values
 from config.settings import config
 from scheduler.outcome_window import load_outcome_window
 from execution.exits import (
@@ -44,6 +49,13 @@ from execution.exits import (
     ceil_to_minute,
     walk_outcome_events,
 )
+from execution.costs import (
+    FUNDING_MODEL_CONTINUOUS,
+    CostParams,
+    ExitLeg,
+    leg_cost,
+    live_cost_params,
+)
 
 
 OUTCOME_CHECK_INTERVAL_SECONDS = int(
@@ -52,9 +64,6 @@ OUTCOME_CHECK_INTERVAL_SECONDS = int(
 # Single source of truth: config.settings (also used by backtest/engine.py to
 # give backtest trades the same lifetime as a live signal).
 OUTCOME_TTL_DAYS = config.outcome_ttl_days
-
-# Funding rate estimate for perpetuals (default 0.01% per 8h)
-FUNDING_RATE_8H = float(os.getenv("FUNDING_RATE_8H", "0.0001"))
 
 # Per-symbol failure tracking: after SYMBOL_FETCH_FAIL_THRESHOLD consecutive
 # failures, skip the symbol for SYMBOL_FETCH_COOLDOWN_SECONDS.
@@ -165,44 +174,147 @@ async def _send_partial_notification(
         logger.warning(f"Failed to send partial notification: {e}")
 
 
+def _cost_params_for_outcome(outcome) -> CostParams:
+    """Параметры издержек сделки: замороженные при создании исхода (P0.3).
+
+    Legacy-строки (созданы до P0.3, колонки NULL) получают параметры из
+    config/окружения ОДИН раз, после чего дозаписываются первым же
+    ``apply_outcome_events`` (``_legacy_cost_updates``) — без массового
+    backfill (аддитивная миграция).
+    """
+    if outcome is not None and outcome.cost_fee_rate is not None:
+        return CostParams(
+            fee_rate=outcome.cost_fee_rate,
+            slippage_rate=outcome.cost_slippage_rate or 0.0,
+            funding_rate_8h=outcome.cost_funding_rate_8h or 0.0,
+            market_type=outcome.cost_market_type or config.exchange.market_type,
+            funding_model=outcome.cost_funding_model or FUNDING_MODEL_CONTINUOUS,
+        )
+    return live_cost_params(config)
+
+
+def _legacy_cost_updates(outcome, params: CostParams) -> dict:
+    """Дозапись заморозки на legacy-строке (атомарно с пачкой, один раз)."""
+    if outcome is not None and outcome.cost_fee_rate is not None:
+        return {}
+    return frozen_cost_values(params)
+
+
 def _calculate_net_pnl(
     signal_type: str,
     entry_price: float,
     exit_price: float,
     created_at: datetime,
     resolved_at: datetime,
+    params: CostParams,
 ) -> tuple[float, float]:
-    """Calculate net PnL after costs.
+    """(gross, net) для ПОЛНОЙ доли по общей модели `execution/costs.py`.
 
-    Costs deducted:
-    - Exchange commission (both sides)
-    - Slippage (both sides)
-    - Estimated funding for perpetuals
-
-    Returns:
-        (gross_pnl_pct, net_pnl_pct)
+    Ставки берутся из замороженных *params* сделки, а не из текущего config
+    (план §3.2: не перечитываются между ногами). Funding — continuous,
+    только swap/future, только до effective_at этой ноги.
     """
-    fee_pct = config.trading.exchange_fee_pct
-    slippage_pct = config.trading.slippage_pct
+    leg = leg_cost(
+        params,
+        direction=signal_type,
+        entry_price=entry_price,
+        entry_at=created_at,
+        leg=ExitLeg(exit_price, resolved_at, 1.0),
+    )
+    return leg.gross_pct, leg.net_pct
 
-    # Gross PnL (before costs)
-    if signal_type == "BUY":
-        gross_pnl = (exit_price - entry_price) / entry_price * 100
-    else:
-        gross_pnl = (entry_price - exit_price) / entry_price * 100
 
-    # Total round-trip cost: commission(2x) + slippage(2x)
-    round_trip_cost_pct = (fee_pct + slippage_pct) * 2
+@dataclass(frozen=True)
+class PnlBreakdown:
+    """Итог позиции в процентах исходного номинала (P0.3, сверка паритета).
 
-    # Funding cost for perpetuals (estimated)
-    funding_cost_pct = 0.0
-    if config.exchange.market_type in ("swap", "future"):
-        hold_hours = (resolved_at - created_at).total_seconds() / 3600
-        n_funding_periods = hold_hours / 8.0  # funding every 8h
-        funding_cost_pct = n_funding_periods * FUNDING_RATE_8H * 100
+    ``funding_pct``/``fee_pct`` — положительные = уплачено; ``net_pct =
+    gross_pct − fee_pct − funding_pct`` (с точностью до сохранённого
+    ``partial_pnl_pct``).
+    """
 
-    net_pnl = gross_pnl - round_trip_cost_pct - funding_cost_pct
-    return gross_pnl, net_pnl
+    gross_pct: float
+    net_pct: float
+    fee_pct: float
+    funding_pct: float
+
+
+def _pnl_breakdown(
+    signal,
+    outcome,
+    exit_price: float,
+    partial_share: float,
+    resolved_at: datetime,
+    created_at: datetime,
+    params: CostParams,
+    batch_partial: tuple | None = None,
+) -> PnlBreakdown:
+    """Gross/net/fee/funding всей позиции по общей модели издержек.
+
+    Доли: зафиксированная на TP1 + остаток; сумма = 1. Для уже сохранённой
+    частичной ноги net берётся из ``outcome.partial_pnl_pct`` (не
+    пересчитывается задним числом — параметры уже были заморожены), а
+    gross/fee/funding восстанавливаются тем же ``leg_cost`` для отчёта.
+
+    batch_partial=(price, share, effective_at) — PARTIAL в этом же батче.
+    """
+    resolved_at = _aware(resolved_at)
+    created_at = _aware(created_at)
+    rem = leg_cost(
+        params,
+        direction=signal.signal_type,
+        entry_price=signal.close_price,
+        entry_at=created_at,
+        leg=ExitLeg(exit_price, resolved_at, 1.0),
+    )
+    share_open = 1.0 - float(partial_share)
+    if batch_partial is not None:
+        p_price, p_share, p_effective = batch_partial
+        fix = leg_cost(
+            params,
+            direction=signal.signal_type,
+            entry_price=signal.close_price,
+            entry_at=created_at,
+            leg=ExitLeg(p_price, _aware(p_effective), 1.0),
+        )
+        return PnlBreakdown(
+            gross_pct=fix.gross_pct * p_share + rem.gross_pct * share_open,
+            net_pct=fix.net_pct * p_share + rem.net_pct * share_open,
+            fee_pct=fix.fee_pct * p_share + rem.fee_pct * share_open,
+            funding_pct=fix.funding_pct * p_share + rem.funding_pct * share_open,
+        )
+    if outcome.partial_at is None or outcome.partial_price is None:
+        # Позиция закрыта целиком одной ногой.
+        return PnlBreakdown(
+            gross_pct=rem.gross_pct,
+            net_pct=rem.net_pct,
+            fee_pct=rem.fee_pct,
+            funding_pct=rem.funding_pct,
+        )
+    fix = leg_cost(
+        params,
+        direction=signal.signal_type,
+        entry_price=signal.close_price,
+        entry_at=created_at,
+        # P0.3: funding зафиксированной доли — до её МОДЕЛЬНОГО времени
+        # (effective_at), а не до времени обработки: поздний опрос не
+        # увеличивает funding (§3.2). Legacy-строки без effective_at —
+        # прежний partial_at.
+        leg=ExitLeg(
+            outcome.partial_price,
+            _aware(outcome.partial_effective_at or outcome.partial_at),
+            1.0,
+        ),
+    )
+    # net зафиксированной доли уже сохранён (net × share) — не начисляем
+    # повторно и не пересчитываем по изменившимся параметрам.
+    net_fix_share = outcome.partial_pnl_pct or 0.0
+    return PnlBreakdown(
+        gross_pct=fix.gross_pct * partial_share + rem.gross_pct * share_open,
+        net_pct=net_fix_share + rem.net_pct * share_open,
+        fee_pct=fix.fee_pct * partial_share + rem.fee_pct * share_open,
+        funding_pct=fix.funding_pct * partial_share + rem.funding_pct * share_open,
+    )
 
 
 def _combined_pnl(
@@ -212,44 +324,15 @@ def _combined_pnl(
     partial_share: float,
     resolved_at: datetime,
     created_at: datetime,
+    params: CostParams,
     batch_partial: tuple | None = None,
 ) -> tuple[float, float]:
-    """(gross, net) по всей позиции: доля, зафиксированная на TP1, + остаток.
-
-    До частичной фиксации (partial_at is None) — ровно то же, что
-    _calculate_net_pnl для полной позиции.
-
-    batch_partial=(price, share, effective_at) — PARTIAL произошёл в ЭТОМ же
-    батче (A08: TP1 и последующий выход внутри одного окна): нога берётся из
-    него, а не из ещё не обновлённой строки outcome.
-    """
-    # resolved_at приходит из SQLite как naive — нормализуем к aware UTC.
-    resolved_at = _aware(resolved_at)
-    created_at = _aware(created_at)
-    gross_rem, net_rem = _calculate_net_pnl(
-        signal.signal_type, signal.close_price, exit_price, created_at, resolved_at,
+    """(gross, net) по всей позиции — обёртка над ``_pnl_breakdown``."""
+    breakdown = _pnl_breakdown(
+        signal, outcome, exit_price, partial_share, resolved_at, created_at,
+        params, batch_partial=batch_partial,
     )
-    if batch_partial is not None:
-        p_price, p_share, p_effective = batch_partial
-        gross_fix, net_fix = _calculate_net_pnl(
-            signal.signal_type, signal.close_price, p_price, created_at,
-            _aware(p_effective),
-        )
-        return (
-            gross_fix * p_share + gross_rem * (1.0 - p_share),
-            net_fix * p_share + net_rem * (1.0 - p_share),
-        )
-    if outcome.partial_at is None or outcome.partial_price is None:
-        return gross_rem, net_rem
-    partial_at = _aware(outcome.partial_at)
-    gross_fix, _ = _calculate_net_pnl(
-        signal.signal_type, signal.close_price, outcome.partial_price,
-        created_at, partial_at,
-    )
-    return (
-        gross_fix * partial_share + gross_rem * (1.0 - partial_share),
-        (outcome.partial_pnl_pct or 0.0) + net_rem * (1.0 - partial_share),
-    )
+    return breakdown.gross_pct, breakdown.net_pct
 
 
 def _calculate_excursion(
@@ -461,9 +544,12 @@ async def check_open_outcomes() -> None:
             # checked_at пишется в ОДНОЙ транзакции с остальным состоянием
             # (R1): отдельный коммит времени обработки до пачки позволял
             # сбою увести курсор/checked_at вразрез с уже применёнными
-            # данными.
+            # данными. P0.3: здесь же замораживаются параметры издержек
+            # legacy-строки (торговое состояние не меняется).
             await db.apply_outcome_events(
-                outcome.id, [], {"checked_at": now},
+                outcome.id, [],
+                {"checked_at": now,
+                 **_legacy_cost_updates(outcome, _cost_params_for_outcome(outcome))},
                 expected_status="OPEN",
                 expected_has_partial=outcome.partial_at is not None,
                 expected_processed_through=_aware(outcome.processed_through),
@@ -564,6 +650,9 @@ async def check_open_outcomes() -> None:
             ))
 
         # ── PnL: нога PARTIAL (в т.ч. из этого батча) + остаток ────────────
+        # P0.3: параметры издержек заморожены на сделку (не читаем config
+        # повторно между ногами); legacy-строка дозаписывается ниже.
+        cost_params = _cost_params_for_outcome(outcome)
         batch_partial = None
         partial_pnl_value = None
         terminal_ev = None
@@ -571,6 +660,7 @@ async def check_open_outcomes() -> None:
             if ev.kind == KIND_PARTIAL:
                 _, leg_net = _calculate_net_pnl(
                     spec.direction, entry_price, ev.price, created, ev.effective_at,
+                    cost_params,
                 )
                 partial_pnl_value = leg_net * ev.share
                 batch_partial = (ev.price, ev.share, ev.effective_at)
@@ -581,12 +671,15 @@ async def check_open_outcomes() -> None:
                               if outcome.partial_share is not None
                               else config.trading.partial_tp_share)
         gross_pnl = net_pnl = None
+        pnl_breakdown = None
         if terminal_ev is not None:
-            gross_pnl, net_pnl = _combined_pnl(
+            pnl_breakdown = _pnl_breakdown(
                 signal, outcome, terminal_ev.price, share_for_combined,
                 terminal_ev.effective_at, created,
+                cost_params,
                 batch_partial=batch_partial,
             )
+            gross_pnl, net_pnl = pnl_breakdown.gross_pct, pnl_breakdown.net_pct
 
         # ── Качество данных (кумулятивно, п.1.4) ───────────────────────────
         new_flags = set(walk_result.quality_flags)
@@ -612,6 +705,9 @@ async def check_open_outcomes() -> None:
             "execution_policy_version": policy.version,
             "execution_quality": quality,
         }
+        # P0.3: legacy-строка без заморозки получает её в этой же транзакции
+        # (без массового backfill; параметры уже использованы выше).
+        updates.update(_legacy_cost_updates(outcome, cost_params))
         if batch_partial is not None:
             b_price, b_share, b_effective = batch_partial
             updates.update({
@@ -626,6 +722,8 @@ async def check_open_outcomes() -> None:
                 "status": _STATUS_BY_KIND[terminal_ev.kind],
                 "close_price": terminal_ev.price,
                 "pnl_pct": net_pnl,
+                "gross_pnl_pct": gross_pnl,
+                "funding_pct": pnl_breakdown.funding_pct,
                 "closed_at": now,
                 "closed_effective_at": terminal_ev.effective_at,
             })

@@ -109,6 +109,15 @@ class BacktestTrade:
     mae_pct: float = 0.0
     # Per-FVG dedup key: (fvg_type, top, bottom) — prevents re-entry on same FVG
     fvg_key: Optional[tuple] = None
+    # ── P0.3: частичные выходы и сверка с live ─────────────────────────────
+    # Исследовательский прогон (bar-level) их не заполняет; минутный
+    # паритет-адаптер (backtest/minute_parity.py) ведёт события отдельно.
+    # gross_pnl_pct — PnL до издержек, net_r — реализованный net R.
+    partials: list = field(default_factory=list)
+    remaining_share: float = 1.0
+    gross_pnl_pct: Optional[float] = None
+    net_r: Optional[float] = None
+    censored: bool = False
 
 
 @dataclass
@@ -1115,6 +1124,13 @@ class BacktestEngine:
 
             risk = abs(t.entry_price - t.sl)
             t.rr = round(abs(t.exit_price - t.entry_price) / risk, 2) if risk > 0 else 0.0
+            # P0.3: gross отдельно + реализованный net R по дистанции SL;
+            # eob — техническое/цензурированное закрытие, не TP/TTL.
+            t.gross_pnl_pct = t.pnl_pct
+            risk_pct = risk / t.entry_price * 100 if t.entry_price > 0 else 0.0
+            t.net_r = round(t.net_pnl_pct / risk_pct, 4) if risk_pct > 0 else None
+            if t.exit_reason == "eob":
+                t.censored = True
 
         # Build funnel data
         if self.instrument:

@@ -222,7 +222,18 @@ Pattern Engine → Feature Builder → Probability Engine → Risk Engine → Te
 ## 5. ИСПОЛНЕНИЕ И ИСХОДЫ
 
 - `save_signal` → execution snapshot (entry_price_source CLOSE, spread, atr, tick_size).
-- `outcome_tracker.py`: SL/TP/EXPIRED; PnL после издержек (комиссия×2 + slippage×2 + funding).
+- `outcome_tracker.py`: SL/TP/EXPIRED; PnL после издержек. P0.3: общая модель
+  `execution/costs.py` — ставки в долях (fee+slippage за сторону, funding за 8h),
+  стоимость каждой ноги от исходного entry до её `effective_at` × её доля
+  (сумма долей закрытой позиции = 1, вход не начисляется дважды, funding не
+  продолжается на закрытую долю); funding-модель названа явно (`continuous` —
+  live, дробные 8h-периоды; `discrete_8h` — legacy backtest floor). Параметры
+  фиксируются на сделку/прогон (`CostParams`/`ParityProfile`), проценты config →
+  доли конвертируются один раз (`cost_params_from_config`). Live-адаптер
+  (`outcome_tracker._calculate_net_pnl`/`_combined_pnl`) вызывает только общий
+  модуль; параметры замораживаются при создании исхода в аддитивных колонках
+  `signal_outcomes.cost_*` (legacy-строки — из config один раз и дозаписываются
+  первым `apply_outcome_events`, без backfill миграцией).
   Ядро — чистый обработчик `execution/exits.py::walk_outcome_events` (P0.1):
   последовательно TP1→BE/TP2 без остановки на PARTIAL, правило касаний
   одной минуты (п.1.3 Astra 1.1), open свечи — первая точка с известным
@@ -233,6 +244,17 @@ Pattern Engine → Feature Builder → Probability Engine → Risk Engine → Te
 - Partial TP: `tp1 = entry + (tp-entry) × PARTIAL_TP_LEVEL` → касание TP1 фиксирует
   `PARTIAL_TP_SHARE` позиции и переносит стоп в безубыток; дальше `HIT_BE` (безубыток)
   или `HIT_TP` (TP2, суммарный PnL обеих долей). Сигналы без `tp1` — без изменений.
-  Бэктест (`backtest/engine.py`) partial не моделирует — паритет сохранён.
+- **Минутный паритет (P0.3)** — `backtest/minute_parity.py`: тот же
+  `walk_outcome_events` и `execution/costs.py`, что в live; источник — только
+  реальные 1m-бары P0.2 (strict-verify, без молчаливой подмены 15m), профиль
+  `ParityProfile` (`MAX_TRADE_DURATION_BARS=0`, TTL `ceil`-минута, continuous
+  funding). `eob` — цензурированное техническое закрытие (не TP/TTL); агрегаты
+  по суммарному net PnL (win — только по net), реализованный net R = net /
+  дистанция SL. Паритет-тесты сверяют live-трекер и минутный адаптер на одних
+  наблюдениях (фикстуры TP1→TP2 / TP1→BE / SL / Q1 / partial-off / обе стороны /
+  TTL у границы / разбиение на опросы и рестарт / eob). Funding зафиксированной
+  доли считается до её `effective_at`, а не до времени опроса — поздний опрос
+  не увеличивает издержки. Генерация live-входов и bar-level исследовательские
+  прогоны (`engine.py`, с `MAX_TRADE_DURATION_BARS=72`) паритетом не называются.
 - `scenario_memory.record_outcome` — ожидаемое vs наблюдаемое для ML/weight_manager.
 - `circuit_breaker.py`: 3 HIT_SL → пауза 30 мин.

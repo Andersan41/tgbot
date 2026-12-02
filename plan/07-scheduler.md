@@ -80,8 +80,15 @@ SHADOW_PRESET=simplified
   пауза `PAUSE_MINUTES=30`, окно `WINDOW_MINUTES=60`; in-memory. `check_recent_losses()`
   вызывается не чаще 1/мин; после паузы учитываются только новые убытки.
 - **Outcome tracker** (`outcome_tracker.py`): `outcome_tracker_loop()` каждые
-  `OUTCOME_CHECK_INTERVAL_SECONDS=300`; TTL `OUTCOME_TTL_DAYS=7`; PnL после издержек:
-  комиссия×2 + slippage×2 + funding (`FUNDING_RATE_8H=0.0001`, scaled by hold time).
+  `OUTCOME_CHECK_INTERVAL_SECONDS=300`; TTL `OUTCOME_TTL_DAYS=7`; PnL после издержек
+  по общей модели `execution/costs.py`: комиссия+slippage ×2 стороны + funding
+  (`FUNDING_RATE_8H=0.0001`, continuous по времени удержания). P0.3: параметры
+  издержек замораживаются на сделку при создании исхода
+  (`signal_outcomes.cost_*`), повторно config между ногами не читается;
+  legacy-строки получают параметры один раз и дозаписываются атомарно с пачкой.
+  Funding зафиксированной доли считается до её `effective_at` (не до времени
+  опроса — поздний опрос не увеличивает издержки); gross/funding сохраняются
+  для сверки с минутным паритет-адаптером (`backtest/minute_parity.py`).
   Per-symbol fail count: `SYMBOL_FETCH_FAIL_THRESHOLD=3` → cooldown 600 c.
   Уведомления: ✅ HIT_TP / 🛑 SL / 🟢 HIT_BE (`_send_close_notification`),
   🟡 частичная фиксация (`_send_partial_notification`) — только о
