@@ -31,7 +31,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Optional
 
-SETUP_CONTRACT_VERSION = "astra-p1.1"
+SETUP_CONTRACT_VERSION = "astra-p1.2"
 
 TRIGGER_KINDS = ("sweep", "bos")
 ZONE_KINDS = ("ob", "fvg")
@@ -430,16 +430,26 @@ def build_setup_contract(
     else:
         bos = getattr(structure, "last_bos", None)
         if bos is not None and getattr(bos, "type", None) == want_type:
+            # P1.2: причинный уровень (когда сформирован) и триггер (когда
+            # пробой подтверждён закрытым баром) — разные моменты времени.
+            level_time = (getattr(bos, "level_time", None)
+                          or getattr(bos, "timestamp", None))
+            confirm_index = getattr(bos, "break_candle_index", None)
+            if confirm_index is None:
+                confirm_index = getattr(bos, "candle_index", None)
+            confirm_time = (getattr(bos, "observed_at", None)
+                            or getattr(bos, "break_time", None)
+                            or getattr(bos, "timestamp", None))
             causal = CausalLevel(
                 kind="bos",
                 price=float(bos.level),
-                at=_as_utc(getattr(bos, "timestamp", None)),
+                at=_as_utc(level_time),
                 candle_index=getattr(bos, "candle_index", None),
                 age_bars=_age_bars(current_index, getattr(bos, "candle_index", None)),
                 ref=bos_ref(bos),
             )
             trigger = _make_trigger(
-                "bos", causal.price, causal.at, causal.candle_index,
+                "bos", causal.price, confirm_time, confirm_index,
                 current_index, max_trigger_age, causal.ref,
             )
 

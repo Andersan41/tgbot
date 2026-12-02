@@ -58,7 +58,9 @@ strategy/
   levels.py                 # find_swing_levels / cluster_levels
   weights.py                # константы весов (OB_FROM_BOS=1.0 и др.)
 risk/
-  engine.py                 # Risk Engine (хард-гейты, Kelly)
+  engine.py                 # Risk Engine (хард-гейты, cost-aware Kelly, поля cost_r/payout_r/EV)
+  trade_economics.py        # P1.3: оборот в R, выплата с partial, ожидание, net-Kelly
+  sl_policy.py              # P1.3: явная политика границ SL (soft/hard, исключение structural_max)
   dynamic_risk.py           # risk_strong 1% / moderate 0.5% / weak → блок; structural SL/TP
   market_regime.py          # RegimeDetector (trend/range/compression/expansion/reversal)
   volatility_regime.py      # low <1% (breakout forbidden), high >4% → ×0.5
@@ -66,7 +68,7 @@ risk/
   news_filter.py            # новостной фильтр (Rec 4a; события из config/macro_events.json)
 indicators/engine.py        # EMA, RSI, MACD, ADX/DMI, ATR, Supertrend, volume
 market_structure/
-  structure.py              # BOS/CHoCH, MTF-alignment; MSS-критерии
+  structure.py              # BOS/CHoCH (P1.2: level_time/break_time/observed_at, broken_level, close-confirmed), MTF-alignment; MSS-критерии
   htf_bias.py               # HTFBias V1 (hard-reject против HTF-тренда)
   htf_bias_v2.py            # HTFBias V2 (W1→D1→H4→H1, ≥55 баров, EMA21/55)
   premium_discount.py       # fib-зоны: discount 0–0.3 / eq 0.3–0.7 / premium 0.7–1.0
@@ -97,6 +99,7 @@ backtest/
   download_history.py      # CLI: python -m backtest.download_history (3 года 15m, semaphore)
   __main__.py              # точка входа для download_history
 analytics/                  # daily_report, gate_funnel, performance, calibration, и др.
+  outcome_definitions.py    # P1.5: единое определение исхода (win = net>0, события TP/BE/SL/TTL отдельно, eob censored)
 ```
 
 ## Ключевые синглтоны

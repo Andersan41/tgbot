@@ -5,7 +5,7 @@ import json
 import os
 from datetime import datetime, timezone, timedelta
 from typing import Optional, List
-from sqlalchemy import Column, Integer, String, Float, DateTime, Boolean, Text, select, desc, delete, ForeignKey, text, update
+from sqlalchemy import Column, Integer, String, Float, DateTime, Boolean, Text, select, desc, delete, ForeignKey, text, update, func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession
 from sqlalchemy.orm import declarative_base, sessionmaker
@@ -372,6 +372,28 @@ class DecisionTrace(Base):
     strategy_version = Column(String(20), nullable=True)
     config_snapshot = Column(Text, nullable=True)  # JSON: key params
 
+    # ── P1.5: наблюдаемость сетапа/окружения (A11) ───────────────────
+    # Причинные ID/времена/уровни из SetupContract (P1.1/P1.2) плоскими
+    # колонками для срезов + полный JSON-снимок контракта.
+    causal_kind = Column(String(20), nullable=True)     # sweep | bos
+    causal_ref = Column(String(160), nullable=True)     # стабильный ID уровня
+    causal_level = Column(Float, nullable=True)
+    causal_age_bars = Column(Integer, nullable=True)
+    trigger_kind = Column(String(20), nullable=True)
+    trigger_ref = Column(String(160), nullable=True)
+    trigger_age_bars = Column(Integer, nullable=True)
+    trigger_fresh = Column(Boolean, nullable=True)
+    zone_kind = Column(String(10), nullable=True)       # ob | fvg
+    zone_ref = Column(String(160), nullable=True)
+    zone_top = Column(Float, nullable=True)
+    zone_bottom = Column(Float, nullable=True)
+    contract_version = Column(String(20), nullable=True)
+    contract_complete = Column(Boolean, nullable=True)
+    setup_contract = Column(Text, nullable=True)        # JSON-снимок контракта
+    config_hash = Column(String(64), nullable=True)     # sha256 конфиг-снимка
+    htf_direction = Column(String(20), nullable=True)   # bullish/bearish/neutral
+    causal_sl = Column(Float, nullable=True)            # фактический SL плана
+
     # Linked signal for outcome tracking
     signal_id = Column(Integer, ForeignKey("signals.id"), nullable=True, index=True)
     candidate_id = Column(Integer, ForeignKey("signal_candidates.id"), nullable=True, index=True)
@@ -570,6 +592,16 @@ class Database:
                 "ob_distance_pct": "FLOAT", "context_score": "FLOAT",
                 "btc_trend_strength": "FLOAT", "mtf_alignment_score": "FLOAT",
                 "strategy_version": "VARCHAR(20)", "config_snapshot": "TEXT",
+                # P1.5: причинные ID/уровни сетапа + config hash
+                "causal_kind": "VARCHAR(20)", "causal_ref": "VARCHAR(160)",
+                "causal_level": "FLOAT", "causal_age_bars": "INTEGER",
+                "trigger_kind": "VARCHAR(20)", "trigger_ref": "VARCHAR(160)",
+                "trigger_age_bars": "INTEGER", "trigger_fresh": "BOOLEAN",
+                "zone_kind": "VARCHAR(10)", "zone_ref": "VARCHAR(160)",
+                "zone_top": "FLOAT", "zone_bottom": "FLOAT",
+                "contract_version": "VARCHAR(20)", "contract_complete": "BOOLEAN",
+                "setup_contract": "TEXT", "config_hash": "VARCHAR(64)",
+                "htf_direction": "VARCHAR(20)", "causal_sl": "FLOAT",
                 # Decision Intelligence (v2.4.0)
                 "atr_pct": "FLOAT", "ema_slope_3": "FLOAT", "ema_slope_5": "FLOAT",
                 "nearest_support_pct": "FLOAT", "nearest_resistance_pct": "FLOAT",
@@ -697,6 +729,49 @@ class Database:
                               f">{config.max_portfolio_risk_pct:.4f}")
 
             now = datetime.now(timezone.utc)
+
+            # ── P1.4: совокупный направленный риск и дневной лимит потерь ──
+            # Набор связанных крипто-рисков: сумма риска всех OPEN одного
+            # направления не превышает max_directional_risk_pct. Проверка
+            # внутри той же транзакции, что и допуск (race-safe).
+            direction = (
+                "BUY" if str(signal_values.get("signal_type", "")).upper() == "BUY"
+                else "SELL"
+            )
+            dir_rows = (await session.execute(
+                select(SignalOutcome.risk_pct, Signal.signal_type)
+                .join(Signal, SignalOutcome.signal_id == Signal.id)
+                .where(SignalOutcome.status == "OPEN")
+            )).all()
+            same_direction_risk = sum(
+                float(row_risk or 0.0)
+                for row_risk, row_type in dir_rows
+                if str(row_type).upper() == direction
+            )
+            dir_cap = config.risk_engine.max_directional_risk_pct
+            if dir_cap > 0 and same_direction_risk + risk_pct > dir_cap + 1e-9:
+                return None, (
+                    f"directional_risk: {same_direction_risk:.4f}+{risk_pct:.4f}"
+                    f">{dir_cap:.4f} ({direction})"
+                )
+
+            daily_cap = config.risk_engine.daily_loss_limit_pct
+            if daily_cap > 0:
+                day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+                realized = float((await session.execute(
+                    select(func.coalesce(func.sum(SignalOutcome.pnl_pct), 0.0))
+                    .where(
+                        SignalOutcome.status != "OPEN",
+                        SignalOutcome.closed_at.is_not(None),
+                        SignalOutcome.closed_at >= day_start,
+                    )
+                )).scalar_one() or 0.0)
+                if realized <= -daily_cap:
+                    return None, (
+                        f"daily_loss_limit: realized {realized:.2f}% "
+                        f"<= -{daily_cap:.2f}% (UTC day)"
+                    )
+
             key = f"cooldown:{symbol}:{timeframe}"
             cooldown = await session.get(BotSetting, key)
             if cooldown is not None:
@@ -1079,9 +1154,13 @@ class Database:
         execution_snapshot: Optional[dict] = None,
         # Hypothesis snapshot
         hypothesis_snapshot: Optional[dict] = None,
+        # P1.5: наблюдаемость сетапа/окружения
+        config_hash: Optional[str] = None,
+        setup_context: Optional[dict] = None,
     ) -> DecisionTrace:
         """Save a complete decision trace for one pipeline pass."""
         f = features or {}
+        c = setup_context or {}
         async with self._session_factory() as session:
             trace = DecisionTrace(
                 symbol=symbol,
@@ -1160,6 +1239,25 @@ class Database:
                 # Strategy version + config
                 strategy_version=strategy_version,
                 config_snapshot=config_snapshot,
+                # P1.5: причинные ID/уровни и config hash
+                config_hash=config_hash or f.get("config_hash"),
+                causal_kind=c.get("causal_kind"),
+                causal_ref=c.get("causal_ref"),
+                causal_level=c.get("causal_level"),
+                causal_age_bars=c.get("causal_age_bars"),
+                trigger_kind=c.get("trigger_kind"),
+                trigger_ref=c.get("trigger_ref"),
+                trigger_age_bars=c.get("trigger_age_bars"),
+                trigger_fresh=c.get("trigger_fresh"),
+                zone_kind=c.get("zone_kind"),
+                zone_ref=c.get("zone_ref"),
+                zone_top=c.get("zone_top"),
+                zone_bottom=c.get("zone_bottom"),
+                contract_version=c.get("contract_version"),
+                contract_complete=c.get("contract_complete"),
+                setup_contract=c.get("setup_contract"),
+                htf_direction=c.get("htf_direction"),
+                causal_sl=c.get("causal_sl"),
                 # Execution snapshot
                 execution_snapshot=json.dumps(execution_snapshot) if execution_snapshot else None,
                 # Hypothesis snapshot
@@ -1452,6 +1550,45 @@ class Database:
             outcomes = list(result.scalars().all())
             return sum(o.risk_pct or 0.0 for o in outcomes)
 
+    async def get_open_risk_by_direction(self) -> dict[str, float]:
+        """Суммарный risk_pct OPEN-позиций по направлению (P1.4).
+
+        Набор связанных крипто-рисков: все BUY (или все SELL) суммируются
+        отдельно, чтобы ограничить совокупный направленный риск.
+        """
+        async with self._session_factory() as session:
+            rows = (await session.execute(
+                select(SignalOutcome.risk_pct, Signal.signal_type)
+                .join(Signal, SignalOutcome.signal_id == Signal.id)
+                .where(SignalOutcome.status == "OPEN")
+            )).all()
+        totals = {"buy": 0.0, "sell": 0.0}
+        for row_risk, row_type in rows:
+            key = "buy" if str(row_type).upper() == "BUY" else "sell"
+            totals[key] += float(row_risk or 0.0)
+        return totals
+
+    async def get_realized_pnl_today(
+        self,
+        day_start: Optional[datetime] = None,
+        now: Optional[datetime] = None,
+    ) -> float:
+        """Сумма pnl_pct закрытых за UTC-день исходов (P1.4 дневной лимит)."""
+        if now is None:
+            now = datetime.now(timezone.utc)
+        if day_start is None:
+            day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        async with self._session_factory() as session:
+            value = (await session.execute(
+                select(func.coalesce(func.sum(SignalOutcome.pnl_pct), 0.0))
+                .where(
+                    SignalOutcome.status != "OPEN",
+                    SignalOutcome.closed_at.is_not(None),
+                    SignalOutcome.closed_at >= day_start,
+                )
+            )).scalar_one()
+        return float(value or 0.0)
+
     async def get_outcomes_since(self, since: datetime) -> list["SignalOutcome"]:
         """Get all closed outcomes since a given time, ordered by closed_at desc."""
         async with self._session_factory() as session:
@@ -1686,6 +1823,13 @@ class Database:
     async def get_outcome_stats(self) -> dict:
         import math
 
+        # P1.5: единое определение win (net > 0) и отдельные события выхода.
+        from analytics.outcome_definitions import (
+            OUTCOME_DEFINITION_VERSION,
+            count_classes,
+            event_class,
+        )
+
         async with self._session_factory() as session:
             result = await session.execute(select(SignalOutcome))
             rows = list(result.scalars().all())
@@ -1699,6 +1843,10 @@ class Database:
         zero = sum(p == 0 for p in pnls)
         gross_profit = sum(p for p in pnls if p > 0)
         gross_loss = -sum(p for p in pnls if p < 0)
+        event_counts: dict[str, int] = {}
+        for row in closed_rows:
+            key = event_class(row.status)
+            event_counts[key] = event_counts.get(key, 0) + 1
         return {
             "closed": len(closed_rows),
             "open": sum(r.status == "OPEN" for r in rows),
@@ -1715,6 +1863,10 @@ class Database:
             "avg_pnl": sum(pnls) / len(pnls) if pnls else 0.0,
             "best_pnl": max(pnls) if pnls else 0.0,
             "worst_pnl": min(pnls) if pnls else 0.0,
+            # P1.5 (аддитивно): классы исходов и события выхода раздельно.
+            "outcome_classes": count_classes((r.status, r.pnl_pct) for r in rows),
+            "event_counts": event_counts,
+            "definition_version": OUTCOME_DEFINITION_VERSION,
         }
 
     async def get_open_trades_with_signals(self) -> list[dict]:

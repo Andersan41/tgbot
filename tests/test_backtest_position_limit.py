@@ -32,6 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from backtest.engine import BacktestEngine
 from config.settings import config
 from risk.engine import risk_engine
+from strategy.pattern_engine import pattern_engine
 
 
 def _max_concurrent_open(trades) -> int:
@@ -103,6 +104,9 @@ class TestBacktestPositionLimit:
         df = _make_persistent_fvg_df()
         monkeypatch.setattr(config.trading, "candles_limit", 200)
         monkeypatch.setattr(config, "htf_bias_v2", False)
+        # P1.2: сценарий сформирован до формального правила (BOS фитилями);
+        # проверяется последовательность позиций, не структура входа.
+        monkeypatch.setattr(pattern_engine, "require_bos_close_confirm", False)
 
         engine = BacktestEngine(symbol="LINK/USDT", timeframe="4h", source="local")
         result = await engine.run(df=df)

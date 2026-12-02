@@ -100,8 +100,14 @@ MARKET_TYPE=swap
 | `VOLATILITY_LOW_THRESHOLD` | `0.8` | low-vol (% ATR) |
 | `VOLATILITY_HIGH_THRESHOLD` | `6.0` | high-vol |
 | `MIN_RR_THRESHOLD` (trading) | `1.5` | общий RR-gate: trade_engine + Risk Engine + funnel (сам ключ `RISK_ENGINE_MIN_RR` удалён — был мёртвым) |
-| `RISK_ENGINE_SL_MIN_PCT` / `SL_MAX_PCT` | `0.4` / `1.5` | SL абс. лимиты (MAX — log-only soft gate; жёсткий потолок = `MAX_SL_ATR`) |
-| `RISK_ENGINE_BASE_RISK_PCT` | `0.6` | жёсткий потолок риска на сделку — применяется **после** vol/MSS/SL-множителей (иначе бонусы давали до ~0.8% и 5 × base не влезало в 3.0%). Kelly: `f = min((p·b−q)/b, 0.20) × confidence`; `confidence ≡ p_tp` из `estimate_p_tp` — это задокументированный консервативный haircut f·p, не двойной счёт по ошибке. `confidence` вне [0, 1] → reject (`probability/confidence outside [0, 1]`) |
+| `RISK_ENGINE_SL_MIN_PCT` / `SL_MAX_PCT` | `0.4` / `1.5` | SL абс. лимиты. P1.3: явная политика `risk/sl_policy.py` — `RISK_SL_BOUNDS_MODE=soft` (вердикт+лог) или `hard` (блокировка); структурные источники выше MAX — объявленное исключение `structural_max` (финальный потолок = `MAX_SL_ATR`); MIN применяется ко всем источникам (micro-stop) |
+| `RISK_SL_BOUNDS_MODE` | `soft` | P1.3: режим границ SL (`soft`/`hard`); `hard` включать только после A/B |
+| `RISK_SL_MIN_ATR_MULTIPLIER` | `1.5` | ATR-пол для НЕструктурных SL (в множителях ATR) |
+| `MAX_DIRECTIONAL_RISK_PCT` | `1.8` | P1.4: сумма риска всех OPEN одного направления (все BUY или все SELL) — набор связанных крипто-рисков; проверка атомарна в `save_signal_with_risk` (`directional_risk: ...`), `0` = выкл |
+| `DAILY_LOSS_LIMIT_PCT` | `2.0` | P1.4: дневной лимит реализованных потерь (UTC-день); при `realized ≤ −limit` новые сигналы не допускаются до следующих суток (`daily_loss_limit: ...`), `0` = выкл. Дополняет circuit breaker (серия SL), не заменяет его |
+| `RISK_COST_AWARE_SIZING` | `true` | P1.3: Kelly учитывает оборот комиссии+slippage (`cost_r = оборот × entry / риск`) и частичный выход (`payout = share·RR1 + (1−share)·RR2`); `false` — легаси-геометрический Kelly (только A/B) |
+| `RISK_REQUIRE_POSITIVE_NET_EV` | `false` | P1.3: жёсткий отказ при отрицательном ожидании после издержек (`p·payout − (1−p) − cost_r ≤ 0`); default off до A/B |
+| `RISK_ENGINE_BASE_RISK_PCT` | `0.6` | жёсткий потолок риска на сделку — применяется **после** vol/MSS/SL-множителей (иначе бонусы давали до ~0.8% и 5 × base не влезало в 3.0%). Kelly: `f = min(net_kelly(p, payout, cost), 0.20) × confidence`; `confidence ≡ p_tp` из `estimate_p_tp` — это задокументированный консервативный haircut f·p, не двойной счёт по ошибке. `confidence` вне [0, 1] → reject (`probability/confidence outside [0, 1]`) |
 | `MAX_ACTIVE_SIGNALS` | `5` | макс активных (слоты под бюджет 5 × 0.6%) |
 | `MAX_PORTFOLIO_RISK_PCT` | `3.0` | макс портфельный риск |
 | `DYNAMIC_RISK_ENABLED` | `true` | dynamic risk |
@@ -116,7 +122,8 @@ MARKET_TYPE=swap
 | `MTF_REQUIRED_ALIGNMENT` | `2` |
 | `TP_PATH_ENABLED` | `false` |
 | `STRUCTURE_LOOKBACK` | `50` |
-| `PATTERN_MAX_BOS_AGE_BARS` | `10` | макс возраст последнего BOS (бары) для continuation в `PatternEngineConfig`; возраст считается от вершины свинга (виден только после фрактального подтверждения +5 баров) до последней свечи df; старый BOS → `continuation: BOS too old`. `0` = выкл; при `df=None` (тесты/вебхук без свечей) проверка пропускается |
+| `PATTERN_MAX_BOS_AGE_BARS` | `10` | макс возраст последнего BOS (бары) для continuation в `PatternEngineConfig`. P1.2: возраст считается от МОМЕНТА ПОДТВЕРЖДЕНИЯ (закрытый бар, закрытие за прежним уровнем), а не от вершины свинга; старый BOS → `continuation: BOS too old`. `0` = выкл; при `df=None` проверка пропускается |
+| `PATTERN_REQUIRE_BOS_CLOSE_CONFIRM` | `true` | P1.2: формальное правило пробоя — BOS/CHoCH является триггером только если ЗАКРЫТЫЙ бар закрылся за конкретным прежним уровнем (`broken_level`). `false` — легаси-режим «нового экстремума» (только изолированные тесты/A-B; паритетом не называется) |
 
 ## Деривативы (DerivativesConfig)
 

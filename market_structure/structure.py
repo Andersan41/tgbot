@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Literal, Optional
 
 import pandas as pd
@@ -32,11 +32,38 @@ class SwingPoint:
 
 @dataclass
 class BOS:
-    """Break of Structure."""
+    """Break of Structure.
+
+    P1.2: три времени разделены —
+      * ``timestamp``/``candle_index`` — экстремум, сформировавший новый
+        уровень (совместимость; ``level`` = цена этого экстремума);
+      * ``level_time``/``broken_level`` — конкретный ПРЕЖНИЙ уровень, который
+        пробит, и время его формирования;
+      * ``break_time``/``break_candle_index`` — закрытый бар, закрытие
+        которого подтвердило пробой;
+      * ``observed_at`` — момент, когда событие стало известно (закрытие
+        этого бара); ``confirmed_by_close`` — правило выполнено.
+    """
     type: Literal["bullish", "bearish"]
     level: float
     timestamp: datetime
     candle_index: int
+    broken_level: Optional[float] = None
+    level_time: Optional[datetime] = None
+    break_time: Optional[datetime] = None
+    break_candle_index: Optional[int] = None
+    observed_at: Optional[datetime] = None
+    confirmed_by_close: bool = False
+
+    @property
+    def confirmation_index(self) -> int:
+        """Индекс бара, на котором пробой стал известен (возраст — от него)."""
+        return (self.break_candle_index if self.break_candle_index is not None
+                else self.candle_index)
+
+    @property
+    def confirmation_time(self) -> datetime:
+        return self.observed_at or self.break_time or self.timestamp
 
 
 @dataclass
@@ -45,6 +72,8 @@ class CHoCH:
 
     May be classified as MSS (Market Structure Shift) when confirmed
     by sweep + displacement + fast reclaim.
+
+    P1.2: те же три времени, что у BOS (см. BOS).
     """
     type: Literal["bullish", "bearish"]
     level: float
@@ -57,6 +86,22 @@ class CHoCH:
     reclaim_bars: int = 0
     causality_score: float = 0.0  # exponential decay from sweep (0-1)
     mss_score: float = 0.0  # 0-100 quality score (equal weights v1)
+    # ── P1.2: формальное правило пробоя по закрытому бару ──
+    broken_level: Optional[float] = None
+    level_time: Optional[datetime] = None
+    break_time: Optional[datetime] = None
+    break_candle_index: Optional[int] = None
+    observed_at: Optional[datetime] = None
+    confirmed_by_close: bool = False
+
+    @property
+    def confirmation_index(self) -> int:
+        return (self.break_candle_index if self.break_candle_index is not None
+                else self.candle_index)
+
+    @property
+    def confirmation_time(self) -> datetime:
+        return self.observed_at or self.break_time or self.timestamp
 
 
 @dataclass
@@ -227,14 +272,75 @@ def _find_swing_points(
     return swings
 
 
+def _as_utc(value) -> Optional[datetime]:
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+def _bar_delta(index) -> timedelta:
+    if len(index) >= 2:
+        delta = index[1] - index[0]
+        if hasattr(delta, "to_pytimedelta"):
+            delta = delta.to_pytimedelta()
+        return delta
+    return timedelta(0)
+
+
+def _find_close_break(
+    df: Optional[pd.DataFrame],
+    level: Optional[float],
+    level_index: Optional[int],
+    direction: str,
+    swing_window: int,
+) -> tuple[Optional[int], Optional[datetime], Optional[datetime], bool]:
+    """Формальное правило пробоя (P1.2): закрытие ЗА конкретным уровнем.
+
+    Уровень-свинг становится известен только через ``swing_window`` баров
+    справа, поэтому пробой ищется начиная с бара ``level_index +
+    swing_window`` — более ранний пробой не наблюдаем как сигнал. Возвращает
+    ``(break_index, break_time, observed_at, confirmed)``: ``break_time`` —
+    открытие закрытого бара, ``observed_at`` — момент его закрытия (когда
+    событие реально стало известно). Без df — ``(None, None, None, False)``.
+    """
+    if df is None or level is None or level_index is None or len(df) == 0:
+        return None, None, None, False
+    n = len(df)
+    closes = df["close"].to_numpy(dtype=float)
+    index = df.index
+    start = max(0, int(level_index) + int(swing_window))
+    if start >= n:
+        return None, None, None, False
+    delta = _bar_delta(index)
+    for i in range(start, n):
+        broke = closes[i] > level if direction == "bullish" else closes[i] < level
+        if not broke:
+            continue
+        break_time = index[i]
+        if hasattr(break_time, "to_pydatetime"):
+            break_time = break_time.to_pydatetime()
+        break_time = _as_utc(break_time)
+        return i, break_time, break_time + delta, True
+    return None, None, None, False
+
+
 def _detect_bos_choch(
     swings: list[SwingPoint],
+    df: Optional[pd.DataFrame] = None,
+    swing_window: int = 5,
 ) -> tuple[Optional[BOS], Optional[CHoCH], int]:
     """
     Detect BOS and CHoCH from swing points by iterating through history.
 
     BOS = structure continuation (trend confirmed)
     CHoCH = structure reversal (trend broken)
+
+    P1.2: событие создаётся для конкретного ПРЕЖНЕГО уровня (``broken_level``)
+    и проверяется формальным правилом — закрытие бара за этим уровнем
+    (``_find_close_break``). ``level``/``timestamp``/``candle_index`` остаются
+    ценой и временем нового экстремума (совместимость с целями/invalidation).
 
     Algorithm:
       1. Pair swing highs and lows chronologically.
@@ -294,7 +400,18 @@ def _detect_bos_choch(
 
         # --- Check for structure breaks ---
         if curr_h.price > prev_h.price:
-            # Higher high
+            # Higher high: пробит конкретный прежний high (formal rule — P1.2)
+            b_idx, b_time, b_obs, b_ok = _find_close_break(
+                df, prev_h.price, prev_h.candle_index, "bullish", swing_window,
+            )
+            break_fields = dict(
+                broken_level=prev_h.price,
+                level_time=prev_h.timestamp,
+                break_time=b_time,
+                break_candle_index=b_idx,
+                observed_at=b_obs,
+                confirmed_by_close=b_ok,
+            )
             if trend is False or (trend is None and pair_trend is not True):
                 # CHoCH bullish: higher high after bearish/mixed trend
                 last_choch = CHoCH(
@@ -302,6 +419,7 @@ def _detect_bos_choch(
                     level=curr_h.price,
                     timestamp=curr_h.timestamp,
                     candle_index=curr_h.candle_index,
+                    **break_fields,
                 )
                 structure_breaks += 1
             else:
@@ -311,11 +429,23 @@ def _detect_bos_choch(
                     level=curr_h.price,
                     timestamp=curr_h.timestamp,
                     candle_index=curr_h.candle_index,
+                    **break_fields,
                 )
                 structure_breaks += 1
 
         if curr_l.price < prev_l.price:
-            # Lower low
+            # Lower low: пробит конкретный прежний low (formal rule — P1.2)
+            b_idx, b_time, b_obs, b_ok = _find_close_break(
+                df, prev_l.price, prev_l.candle_index, "bearish", swing_window,
+            )
+            break_fields = dict(
+                broken_level=prev_l.price,
+                level_time=prev_l.timestamp,
+                break_time=b_time,
+                break_candle_index=b_idx,
+                observed_at=b_obs,
+                confirmed_by_close=b_ok,
+            )
             if trend is True or (trend is None and pair_trend is not False):
                 # CHoCH bearish: lower low after bullish/mixed trend
                 last_choch = CHoCH(
@@ -323,6 +453,7 @@ def _detect_bos_choch(
                     level=curr_l.price,
                     timestamp=curr_l.timestamp,
                     candle_index=curr_l.candle_index,
+                    **break_fields,
                 )
                 structure_breaks += 1
             else:
@@ -332,6 +463,7 @@ def _detect_bos_choch(
                     level=curr_l.price,
                     timestamp=curr_l.timestamp,
                     candle_index=curr_l.candle_index,
+                    **break_fields,
                 )
                 structure_breaks += 1
 
@@ -404,7 +536,9 @@ def analyze_structure(
         StructureState with trend, BOS, CHoCH (classified), MSS, swing points.
     """
     swings = _find_swing_points(df, lookback=lookback, swing_window=swing_window)
-    last_bos, last_choch, breaks = _detect_bos_choch(swings)
+    last_bos, last_choch, breaks = _detect_bos_choch(
+        swings, df=df, swing_window=swing_window,
+    )
     trend = _classify_trend(swings, last_bos, last_choch)
 
     # Classify CHoCH as MSS if criteria met

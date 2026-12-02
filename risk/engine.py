@@ -23,6 +23,14 @@ from typing import Literal, Optional
 from loguru import logger
 
 from config.settings import config
+from execution.costs import CostParams, cost_params_from_config
+from risk.sl_policy import SlBounds, evaluate_sl_bounds
+from risk.trade_economics import (
+    execution_cost_r,
+    expected_net_r,
+    net_kelly_fraction,
+    partial_payout_r,
+)
 
 
 @dataclass
@@ -48,6 +56,11 @@ class RiskDecision:
     kelly_fraction: float = 0.0
     volatility_adjustment: float = 1.0
     probability_confidence: float = 0.0
+    # ── P1.3: полная стоимость риска (R) ─────────────────────────────────
+    cost_r: float = 0.0            # оборот комиссии+slippage в единицах R
+    payout_r: float = 0.0          # выплата выигрышной ветки (с partial), R
+    expected_net_r: float = 0.0    # ожидание после издержек, R
+    sl_bounds_exception: Optional[str] = None  # объявленное исключение SL
 
 
 class RiskEngine:
@@ -67,6 +80,9 @@ class RiskEngine:
         max_active_signals: int = 3,
         max_portfolio_risk_pct: float = 3.0,
         sl_min_atr_multiplier: float = 1.5,
+        cost_aware_sizing: bool = True,
+        require_positive_net_ev: bool = False,
+        sl_bounds_mode: str = "soft",
     ):
         self.min_rr_ratio = min_rr_ratio
         self.sl_absolute_min_pct = sl_absolute_min_pct
@@ -77,6 +93,9 @@ class RiskEngine:
         self.max_active_signals = max_active_signals
         self.max_portfolio_risk_pct = max_portfolio_risk_pct
         self.sl_min_atr_multiplier = sl_min_atr_multiplier
+        self.cost_aware_sizing = cost_aware_sizing
+        self.require_positive_net_ev = require_positive_net_ev
+        self.sl_bounds_mode = sl_bounds_mode
 
     def evaluate(
         self,
@@ -92,6 +111,9 @@ class RiskEngine:
         sl_source: Optional[str] = None,
         *,
         direction: Optional[str] = None,
+        tp1: Optional[float] = None,
+        partial_share: float = 0.0,
+        costs: Optional[CostParams] = None,
     ) -> RiskDecision:
         """Evaluate risk and size the position.
 
@@ -107,6 +129,9 @@ class RiskEngine:
             atr: raw ATR value
             sl_source: source of SL calculation (bos, ob, fractal, atr)
             direction: 'buy' or 'sell' (inferred from SL if omitted)
+            tp1: partial TP level (P1.3: снижает payout выигрышной ветки)
+            partial_share: доля, фиксируемая на TP1 (0 = без partial)
+            costs: замороженные CostParams сделки (None → из config один раз)
 
         Returns:
             RiskDecision with should_trade, risk_pct, and details.
@@ -158,46 +183,81 @@ class RiskEngine:
         rr_ratio = reward_dist / risk_dist
         sl_distance_pct = risk_dist / entry_price * 100
 
-        # === SOFT GATES (log violations, don't block — Kelly sizing handles them) ===
-
-        _structural_sources = {
-            "sweep_extreme", "ob_boundary", "swing_point",
-            "structure_break", "structural",
-            "bos_level", "ob", "fractal", "bos",
-        }
-        _is_structural = sl_source and sl_source in _structural_sources
+        # === P1.3: явная политика границ SL (см. risk/sl_policy.py) ===
+        sl_verdict = evaluate_sl_bounds(
+            sl_distance_pct, sl_source, atr_pct,
+            SlBounds(
+                min_pct=self.sl_absolute_min_pct,
+                max_pct=self.sl_absolute_max_pct,
+                min_atr_mult=self.sl_min_atr_multiplier,
+                mode=self.sl_bounds_mode,
+            ),
+        )
+        for reason in sl_verdict.reasons:
+            logger.info(f"Risk SL policy ({self.sl_bounds_mode}): {reason}")
+        if sl_verdict.blocked:
+            return RiskDecision(
+                should_trade=False,
+                rr_ratio=round(rr_ratio, 2),
+                sl_bounds_exception=sl_verdict.exception,
+                rejection_reason="SL bounds: " + "; ".join(
+                    r for r in sl_verdict.reasons if r.startswith("hard")
+                ),
+            )
 
         if rr_ratio < self.min_rr_ratio:
             logger.info(f"Risk hard gate: RR={rr_ratio:.2f} < {self.min_rr_ratio} (BLOCKED)")
             return RiskDecision(
                 should_trade=False,
                 rr_ratio=round(rr_ratio, 2),
+                sl_bounds_exception=sl_verdict.exception,
                 rejection_reason=f"RR {rr_ratio:.2f} < min {self.min_rr_ratio}",
             )
 
-        if sl_distance_pct < self.sl_absolute_min_pct:
-            logger.info(f"Risk soft gate: SL tight {sl_distance_pct:.2f}% < {self.sl_absolute_min_pct}% (proceeding via Kelly)")
-
-        if not _is_structural and sl_distance_pct > self.sl_absolute_max_pct:
-            logger.info(f"Risk soft gate: SL wide {sl_distance_pct:.2f}% > {self.sl_absolute_max_pct}% (proceeding via Kelly)")
-
-        if atr > 0 and entry_price > 0 and not _is_structural:
-            atr_pct_calc = atr / entry_price * 100
-            min_sl_from_atr = atr_pct_calc * self.sl_min_atr_multiplier
-            if sl_distance_pct < min_sl_from_atr:
-                logger.info(f"Risk soft gate: SL tight vs ATR {sl_distance_pct:.2f}% < {self.sl_min_atr_multiplier}x ATR (proceeding via Kelly)")
+        # === P1.3: полная стоимость риска в R и ожидание после издержек ===
+        cost_params = costs if costs is not None else cost_params_from_config(config)
+        cost_r = execution_cost_r(
+            entry_price, risk_dist, cost_params.round_trip_rate,
+        )
+        rr_tp1 = (
+            abs(tp1 - entry_price) / risk_dist
+            if tp1 is not None and tp1 > 0 else None
+        )
+        payout_r = partial_payout_r(rr_ratio, rr_tp1, partial_share)
+        expected_r = expected_net_r(p_tp, payout_r, cost_r)
+        if self.require_positive_net_ev and expected_r <= 0:
+            return RiskDecision(
+                should_trade=False,
+                rr_ratio=round(rr_ratio, 2),
+                cost_r=round(cost_r, 4),
+                payout_r=round(payout_r, 4),
+                expected_net_r=round(expected_r, 4),
+                sl_bounds_exception=sl_verdict.exception,
+                rejection_reason=(
+                    f"negative net expectancy after costs ({expected_r:+.3f}R)"
+                ),
+            )
 
         # === POSITION SIZING ===
         # (confidence ∈ [0, 1] was validated above — a 0-100 scale caller is
         # rejected with "probability/confidence outside [0, 1]", not sized.)
 
-        # Kelly-inspired: f = (p * b - q) / b
+        # P1.3: Kelly с издержками и частичным выходом (A04):
+        #   b = payout_r − cost_r; loss = 1 + cost_r
+        # Легаси-режим (RISK_COST_AWARE_SIZING=false) — геометрический b=RR.
         p = p_tp
-        q = 1 - p
-        b = rr_ratio
-        kelly = (p * b - q) / b if b > 0 else 0
+        if self.cost_aware_sizing:
+            kelly = net_kelly_fraction(p, payout_r, cost_r)
+        else:
+            q = 1 - p
+            b = rr_ratio
+            kelly = (p * b - q) / b if b > 0 else 0.0
         if kelly <= 0 or confidence <= 0:
             return RiskDecision(False, rr_ratio=round(rr_ratio, 2),
+                                cost_r=round(cost_r, 4),
+                                payout_r=round(payout_r, 4),
+                                expected_net_r=round(expected_r, 4),
+                                sl_bounds_exception=sl_verdict.exception,
                                 rejection_reason="non-positive Kelly allocation")
         kelly = min(kelly, 0.20)  # cap at 20% (half-Kelly)
 
@@ -250,6 +310,8 @@ class RiskEngine:
             f"Risk decision: risk={risk_pct:.2f}% | "
             f"RR={rr_ratio:.2f} | SL={sl_distance_pct:.2f}% | "
             f"P(TP)={p_tp:.1%} | Kelly={kelly:.3f} | "
+            f"cost={cost_r:.2f}R | payout={payout_r:.2f}R | "
+            f"EV_net={expected_r:+.3f}R | "
             f"vol_adj={vol_adj:.2f} | mss_adj={mss_adj:.2f}"
         )
 
@@ -262,6 +324,10 @@ class RiskEngine:
             kelly_fraction=round(kelly, 4),
             volatility_adjustment=vol_adj,
             probability_confidence=confidence,
+            cost_r=round(cost_r, 4),
+            payout_r=round(payout_r, 4),
+            expected_net_r=round(expected_r, 4),
+            sl_bounds_exception=sl_verdict.exception,
         )
 
 
@@ -275,4 +341,8 @@ risk_engine = RiskEngine(
     max_risk_pct=config.risk_engine.max_risk_pct,
     max_active_signals=config.max_active_signals,
     max_portfolio_risk_pct=config.max_portfolio_risk_pct,
+    sl_min_atr_multiplier=config.risk_engine.sl_min_atr_multiplier,
+    cost_aware_sizing=config.risk_engine.cost_aware_sizing,
+    require_positive_net_ev=config.risk_engine.require_positive_net_ev,
+    sl_bounds_mode=config.risk_engine.sl_bounds_mode,
 )

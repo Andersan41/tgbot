@@ -154,6 +154,7 @@ class PatternEngine:
         max_fvg_age_candles: int = 4,
         max_sweep_age_bars: int = 40,
         max_bos_age_bars: int = 10,
+        require_bos_close_confirm: bool = True,
         poi_entry_enabled: bool = True,
         poi_min_quality: float = 30.0,
     ):
@@ -164,6 +165,7 @@ class PatternEngine:
         self.max_fvg_age_candles = max_fvg_age_candles
         self.max_sweep_age_bars = max_sweep_age_bars
         self.max_bos_age_bars = max_bos_age_bars
+        self.require_bos_close_confirm = require_bos_close_confirm
         self.poi_entry_enabled = poi_entry_enabled
         self.poi_min_quality = poi_min_quality
 
@@ -486,12 +488,33 @@ class PatternEngine:
                 rejection_reason="continuation: no BOS",
             )
 
+        # 2.4 P1.2: формальное правило пробоя — закрытие ЗА конкретным прежним
+        # уровнем (broken_level), а не только новый экстремум. События без
+        # broken_level (structure построена без df) правило не проверяют.
+        if (df is not None and self.require_bos_close_confirm
+                and getattr(bos, "broken_level", None) is not None):
+            if not getattr(bos, "confirmed_by_close", False):
+                side = "above" if bos.type == "bullish" else "below"
+                return ICTSetup(
+                    detected=False,
+                    has_bos=has_bos, bos_type=bos_type,
+                    structure_trend=trend,
+                    rejection_reason=(
+                        f"continuation: BOS not confirmed by closed bar "
+                        f"{side} {bos.broken_level}"
+                    ),
+                )
+
         # 2.5 BOS freshness gate: a BOS formed long ago means the impulse is
         # over and we would enter at its tail (median: 1h entries died within
-        # 21h). structure.candle_index points at the swing peak candle; age =
-        # bars elapsed from that peak to the last bar of the analysed df.
+        # 21h). P1.2: возраст считается ОТ МОМЕНТА ПОДТВЕРЖДЕНИЯ (закрытый
+        # бар, закрытие за прежним уровнем), а не от экстремума свинга —
+        # свинг становится известен только через swing_window баров.
         if df is not None and max_bos_age_bars and max_bos_age_bars > 0:
-            bos_age = (len(df) - 1) - structure.last_bos.candle_index
+            bos_age = (len(df) - 1) - getattr(
+                structure.last_bos, "confirmation_index",
+                structure.last_bos.candle_index,
+            )
             if bos_age > max_bos_age_bars:
                 return ICTSetup(
                     detected=False,
@@ -1258,6 +1281,7 @@ def _create_pattern_engine():
             min_components_required=config.pattern_engine.min_components_required,
             max_sweep_age_bars=config.pattern_engine.max_sweep_age_bars,
             max_bos_age_bars=config.pattern_engine.max_bos_age_bars,
+            require_bos_close_confirm=config.pattern_engine.require_bos_close_confirm,
             poi_entry_enabled=config.pattern_engine.poi_entry_enabled,
             poi_min_quality=config.pattern_engine.poi_min_quality,
         )

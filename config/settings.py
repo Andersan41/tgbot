@@ -667,6 +667,12 @@ class PatternEngineConfig:
     # Entering on a stale BOS = entering at the tail of an old impulse.
     # 0 = disabled. Measured on the pattern engine's own timeframe.
     max_bos_age_bars: int = int(os.getenv("PATTERN_MAX_BOS_AGE_BARS", "10"))
+    # P1.2: формальное правило пробоя — BOS/CHoCH считается триггером только
+    # если закрытый бар закрылся ЗА конкретным прежним уровнем. false —
+    # легаси-режим «нового экстремума» (только для изолированных тестов/A-B).
+    require_bos_close_confirm: bool = (
+        os.getenv("PATTERN_REQUIRE_BOS_CLOSE_CONFIRM", "true").lower() == "true"
+    )
     # Enable POI-based entry: if price is in OB/FVG zone aligned with trend,
     # enter without requiring BOS+sweep (like other ICT bots).
     poi_entry_enabled: bool = os.getenv("PATTERN_POI_ENTRY_ENABLED", "true").lower() == "true"
@@ -712,6 +718,33 @@ class RiskEngineConfig:
     min_risk_pct: float = float(os.getenv("RISK_ENGINE_MIN_RISK_PCT", "0.1"))
     # Maximum risk % (ceiling)
     max_risk_pct: float = float(os.getenv("RISK_ENGINE_MAX_RISK_PCT", "2.0"))
+    # ── P1.3: полная стоимость риска ──────────────────────────────────────
+    # Kelly учитывает оборот комиссии+slippage и частичный выход (A04).
+    # false — легаси-геометрический Kelly (только для A/B, паритетом не наз.).
+    cost_aware_sizing: bool = (
+        os.getenv("RISK_COST_AWARE_SIZING", "true").lower() == "true"
+    )
+    # Жёсткий отказ при отрицательном ожидании после издержек (default off:
+    # включать только после A/B; см. P1.3/P2).
+    require_positive_net_ev: bool = (
+        os.getenv("RISK_REQUIRE_POSITIVE_NET_EV", "false").lower() == "true"
+    )
+    # Режим границ SL: "soft" — вердикт + лог (текущее поведение),
+    # "hard" — блокировка. Исключение structural_max объявлено в risk/sl_policy.py.
+    sl_bounds_mode: str = os.getenv("RISK_SL_BOUNDS_MODE", "soft").lower()
+    # ATR-пол для неструктурных SL (в ATR-множителях).
+    sl_min_atr_multiplier: float = float(os.getenv("RISK_SL_MIN_ATR_MULTIPLIER", "1.5"))
+    # ── P1.4: совокупный направленный риск и дневной лимит потерь ────────
+    # Сумма риска всех OPEN одного направления (все BUY или все SELL) —
+    # набор связанных крипто-рисков, а не независимые ставки. 0 = выкл.
+    max_directional_risk_pct: float = float(
+        os.getenv("MAX_DIRECTIONAL_RISK_PCT", "1.8")
+    )
+    # Дневной лимит реализованных потерь (UTC-день): при достижении новые
+    # сигналы не допускаются до следующих суток. 0 = выкл.
+    daily_loss_limit_pct: float = float(
+        os.getenv("DAILY_LOSS_LIMIT_PCT", "2.0")
+    )
 
 
 @dataclass
@@ -1140,6 +1173,8 @@ def build_config_snapshot() -> str:
         # B-011: Admission / execution / pattern parameters
         "max_portfolio_risk_pct": config.max_portfolio_risk_pct,
         "max_active_signals": config.max_active_signals,
+        "max_directional_risk_pct": config.risk_engine.max_directional_risk_pct,
+        "daily_loss_limit_pct": config.risk_engine.daily_loss_limit_pct,
         "max_active_signals_per_symbol": config.max_active_signals_per_symbol,
         "primary_timeframes": config.trading.primary_timeframes,
         "max_sl_atr": config.trading.max_sl_atr,
@@ -1153,6 +1188,7 @@ def build_config_snapshot() -> str:
         "max_sweep_age_bars": config.pattern_engine.max_sweep_age_bars,
         "double_sweep_enabled": config.liquidity.double_sweep_enabled,
         "max_bos_age_bars": config.pattern_engine.max_bos_age_bars,
+        "require_bos_close_confirm": config.pattern_engine.require_bos_close_confirm,
         "max_fvg_age_candles": config.pattern_engine.max_fvg_age_candles,
         "poi_entry_enabled": config.pattern_engine.poi_entry_enabled,
         "poi_min_quality": config.pattern_engine.poi_min_quality,

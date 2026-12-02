@@ -18,13 +18,54 @@ Usage in scanner.py:
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import os
+import subprocess
 from dataclasses import dataclass, asdict
 from typing import Optional
 
 from loguru import logger
 
+from config.settings import VERSION, build_config_snapshot
 from storage.database import Database
+
+
+def _resolve_git_sha() -> str:
+    """Code SHA для trace (A11): env-переменная или `git rev-parse`.
+
+    Раньше feature snapshot всегда содержал ``git_sha="unknown"`` — по нему
+    нельзя было отличить сборки. Явный ``BOT_GIT_SHA``/``GIT_SHA`` имеет
+    приоритет; иначе короткий SHA текущего HEAD; при недоступности git —
+    ``"unknown"`` (не выдумываем значение).
+    """
+    env = os.getenv("BOT_GIT_SHA") or os.getenv("GIT_SHA")
+    if env and env.strip() and env.strip().lower() != "unknown":
+        return env.strip()[:40]
+    try:
+        completed = subprocess.run(
+            ["git", "rev-parse", "--short=12", "HEAD"],
+            cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+            capture_output=True, text=True, timeout=2,
+        )
+        sha = (completed.stdout or "").strip()
+        if completed.returncode == 0 and sha:
+            return sha[:40]
+    except Exception:
+        pass
+    return "unknown"
+
+
+GIT_SHA = _resolve_git_sha()
+
+
+def config_hash_of(config_snapshot: Optional[str]) -> str:
+    """sha256 конфиг-снимка (A11: одна версия ≠ одна конфигурация)."""
+    payload = (
+        config_snapshot if config_snapshot is not None
+        else build_config_snapshot()
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 # Canonical gate order — shared with scanner._FUNNEL_GATES; single source
@@ -55,6 +96,8 @@ FEATURE_KEYS = {
     # B-011: V2 pipeline features
     "components", "overall_quality", "setup_confidence", "mtf_aligned",
     "p_tp", "risk_pct", "expected_rr", "setup_type", "git_sha",
+    # P1.5: идентификатор конфигурации рядом с версией кода
+    "config_hash",
 }
 
 
@@ -101,6 +144,7 @@ class DecisionTraceBuilder:
         "_score", "_close_price", "_sl", "_tp",
         "_features", "_strategy_version", "_config_snapshot",
         "_execution_snapshot", "_hypothesis_snapshot",
+        "_config_hash", "_setup_context",
     )
 
     def __init__(self, symbol: str, timeframe: str) -> None:
@@ -116,8 +160,12 @@ class DecisionTraceBuilder:
         self._sl: Optional[float] = None
         self._tp: Optional[float] = None
         self._features: dict = {}
-        self._strategy_version: Optional[str] = None
+        # P1.5: версия кода задаётся по умолчанию — у ранних отказов тоже
+        # есть strategy_version (раньше 19k трассировок были с NULL).
+        self._strategy_version: Optional[str] = VERSION
         self._config_snapshot: Optional[str] = None
+        self._config_hash: Optional[str] = None
+        self._setup_context: dict = {}
         self._execution_snapshot: Optional[ExecutionSnapshot] = None
         self._hypothesis_snapshot: Optional[dict] = None
 
@@ -168,6 +216,50 @@ class DecisionTraceBuilder:
         """Set strategy version and optional config snapshot JSON."""
         self._strategy_version = version
         self._config_snapshot = config_snapshot
+        self._config_hash = config_hash_of(config_snapshot)
+
+    def set_setup_contract(
+        self,
+        contract,
+        *,
+        htf_direction: Optional[str] = None,
+        causal_sl: Optional[float] = None,
+    ) -> None:
+        """P1.5: сохранить причинный сетап (SetupContract из P1.1/P1.2).
+
+        Плоские колонки — для срезов; полный JSON — для воспроизведения
+        решения. None-контракт (план собран в обход Trade Engine) не пишет
+        выдуманных значений.
+        """
+        if contract is None:
+            if htf_direction is not None:
+                self._setup_context["htf_direction"] = htf_direction
+            if causal_sl is not None:
+                self._setup_context["causal_sl"] = float(causal_sl)
+            return
+        payload = contract.to_dict()
+        causal = payload.get("causal_level") or {}
+        trigger = payload.get("trigger") or {}
+        zone = payload.get("zone") or {}
+        self._setup_context = {
+            "causal_kind": causal.get("kind"),
+            "causal_ref": causal.get("ref"),
+            "causal_level": causal.get("price"),
+            "causal_age_bars": causal.get("age_bars"),
+            "trigger_kind": trigger.get("kind"),
+            "trigger_ref": trigger.get("ref"),
+            "trigger_age_bars": trigger.get("age_bars"),
+            "trigger_fresh": trigger.get("fresh"),
+            "zone_kind": zone.get("kind"),
+            "zone_ref": zone.get("ref"),
+            "zone_top": zone.get("top"),
+            "zone_bottom": zone.get("bottom"),
+            "contract_version": payload.get("version"),
+            "contract_complete": payload.get("complete"),
+            "setup_contract": json.dumps(payload, default=str),
+            "htf_direction": htf_direction,
+            "causal_sl": float(causal_sl) if causal_sl is not None else None,
+        }
 
     def set_hypothesis(
         self,
@@ -236,6 +328,14 @@ class DecisionTraceBuilder:
             if self._execution_snapshot is not None:
                 execution_snapshot_dict = self._execution_snapshot.to_dict()
 
+            # P1.5: config hash и code SHA заполняются на КАЖДОЙ трассировке
+            # (включая ранние отказы); snapshot считается один раз.
+            if self._config_hash is None:
+                self._config_hash = config_hash_of(self._config_snapshot)
+            self._features.setdefault("config_hash", self._config_hash)
+            if self._features.get("git_sha") in (None, "", "unknown"):
+                self._features["git_sha"] = GIT_SHA
+
             trace = await db.save_decision_trace(
                 symbol=self.symbol,
                 timeframe=self.timeframe,
@@ -253,6 +353,8 @@ class DecisionTraceBuilder:
                 features=self._features,
                 strategy_version=self._strategy_version,
                 config_snapshot=self._config_snapshot,
+                config_hash=self._config_hash,
+                setup_context=self._setup_context,
                 gate_path=self.build_gate_path(),
                 execution_snapshot=execution_snapshot_dict,
                 hypothesis_snapshot=self._hypothesis_snapshot,

@@ -35,6 +35,10 @@ class TestBacktestOutcomeTtl:
         # TTL mechanics are what's under test here; the gate itself is covered
         # by tests/test_entry_quality_gates.py.
         monkeypatch.setattr(pattern_engine, "max_bos_age_bars", 0)
+        # P1.2: в этом сценарии BOS сформирован фитилями (close за уровнем нет),
+        # формальное правило тоже выключено — проверяется именно TTL-механика
+        # (правило покрыто tests/test_structure_p1_2.py).
+        monkeypatch.setattr(pattern_engine, "require_bos_close_confirm", False)
 
         engine = BacktestEngine(symbol="LINK/USDT", timeframe="4h", source="local")
         result = await engine.run(df=df)

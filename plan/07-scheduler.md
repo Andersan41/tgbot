@@ -79,6 +79,10 @@ SHADOW_PRESET=simplified
 - **Circuit breaker** (`circuit_breaker.py`): 3 consecutive `HIT_SL` →
   пауза `PAUSE_MINUTES=30`, окно `WINDOW_MINUTES=60`; in-memory. `check_recent_losses()`
   вызывается не чаще 1/мин; после паузы учитываются только новые убытки.
+  P1.4: это не дневной лимит потерь — отдельно `DAILY_LOSS_LIMIT_PCT`
+  (реализованный net PnL за UTC-день, проверка в `save_signal_with_risk`);
+  плюс `MAX_DIRECTIONAL_RISK_PCT` ограничивает совокупный риск всех OPEN
+  одного направления.
 - **Outcome tracker** (`outcome_tracker.py`): `outcome_tracker_loop()` каждые
   `OUTCOME_CHECK_INTERVAL_SECONDS=300`; TTL `OUTCOME_TTL_DAYS=7`; PnL после издержек
   по общей модели `execution/costs.py`: комиссия+slippage ×2 стороны + funding

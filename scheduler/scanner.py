@@ -440,6 +440,7 @@ async def scan_symbol_v2(symbol: str, timeframe: str, notify_callback, blocked_c
         _htf_aligned = False
         _df_1d_early = None
         _df_4h_early = None
+        _early_htf = None
         try:
             _df_1d_early = await exchange_client.fetch_ohlcv(symbol, "1d", limit=60)
             _df_4h_early = await exchange_client.fetch_ohlcv(symbol, "4h", limit=60)
@@ -673,6 +674,12 @@ async def scan_symbol_v2(symbol: str, timeframe: str, notify_callback, blocked_c
             timeframe=timeframe,
             setup=setup,
         )
+        # P1.5: причинные ID/уровни сетапа и HTF-направление в trace.
+        trace.set_setup_contract(
+            trade_plan.setup_contract,
+            htf_direction=getattr(_early_htf, "direction", None),
+            causal_sl=trade_plan.sl,
+        )
 
         sl = trade_plan.sl
         tp = trade_plan.tp
@@ -718,6 +725,11 @@ async def scan_symbol_v2(symbol: str, timeframe: str, notify_callback, blocked_c
                     timeframe=timeframe,
                     entry_override=round(_live_price, 8),
                     setup=setup,
+                )
+                trace.set_setup_contract(
+                    trade_plan.setup_contract,
+                    htf_direction=getattr(_early_htf, "direction", None),
+                    causal_sl=trade_plan.sl,
                 )
                 sl = trade_plan.sl
                 tp = trade_plan.tp
@@ -1144,6 +1156,7 @@ async def scan_symbol_v2(symbol: str, timeframe: str, notify_callback, blocked_c
             max_portfolio_risk_pct=config.max_portfolio_risk_pct,
         )
 
+        _risk_tp1 = compute_tp1(entry_price, tp)
         risk_decision = risk_engine.evaluate(
             portfolio=portfolio_state,
             entry_price=entry_price,
@@ -1155,6 +1168,12 @@ async def scan_symbol_v2(symbol: str, timeframe: str, notify_callback, blocked_c
             mss_quality=setup.mss_score,
             atr=ind.atr if ind.atr else 0.0,
             sl_source=sl_source,
+            # P1.3: частичный выход снижает выигрышную выплату — учитывается
+            # в Kelly вместе с издержками оборота.
+            tp1=_risk_tp1,
+            partial_share=(
+                config.trading.partial_tp_share if _risk_tp1 is not None else 0.0
+            ),
         )
 
         if not risk_decision.should_trade:

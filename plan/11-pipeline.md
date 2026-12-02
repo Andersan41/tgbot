@@ -38,6 +38,13 @@ Pattern Engine → Feature Builder → Probability Engine → Risk Engine → Te
 ### Layer 4: Risk Engine (`risk/engine.py`)
 - Hard gates: R:R ≥ 1.2, SL 0.25–5.0%, portfolio ≤3%, ≤3 active signals.
 - Soft: Kelly sizing, volatility, SL distance.
+- P1.3: издержки входят в риск до стопа — `risk/trade_economics.py`:
+  `cost_r = оборот × entry / риск`, выплата с частичным выходом
+  `share·RR1 + (1−share)·RR2`; Kelly считается по чистым `b = payout − cost_r`,
+  `loss = 1 + cost_r` (отрицательное ожидание → отказ). Границы SL —
+  явная политика `risk/sl_policy.py` (`RISK_SL_BOUNDS_MODE`), исключение
+  `structural_max` объявлено и тестируется; гейт
+  `RISK_REQUIRE_POSITIVE_NET_EV` выключен до A/B.
 - `RiskDecision`: should_trade, risk_pct, rr_ratio, rejection_reason.
 
 ---
@@ -127,7 +134,12 @@ Pattern Engine → Feature Builder → Probability Engine → Risk Engine → Te
 ### `scan_symbol_v2()` — scanner.py:216
 Фазы:
 - Phase 1.1: cooldown → portfolio_risk → indicators
-- Phase 1.2: pattern_engine.detect()
+- Phase 1.2: pattern_engine.detect(). P1.2: BOS/CHoCH несут три времени
+  (level_time экстремума, break_time бара-пробоя, observed_at момента
+  известности) и конкретный `broken_level`; continuation требует формального
+  правила — ЗАКРЫТЫЙ бар закрылся за прежним уровнем
+  (`PATTERN_REQUIRE_BOS_CLOSE_CONFIRM=true`), возраст BOS считается от
+  подтверждения, а не от вершины свинга.
 - Phase 1.35: direction/symbol filter → news filter → confluence-mode
 - Phase 1.4: setup-specific gates (reversal/continuation) + symbol overrides
 - Phase 1.44: SMT divergence (soft)
@@ -145,7 +157,11 @@ Pattern Engine → Feature Builder → Probability Engine → Risk Engine → Te
 - Phase 3: Probability Engine (predict)
 - Phase 3.5: min P(TP) selector (opt-in)
 - Phase 4: Risk Engine
-- Phase 5: save_signal → create_outcome → set_cooldown → notify → metrics
+- Phase 5: save_signal → create_outcome → set_cooldown → notify → metrics.
+  Допуск атомарен в `save_signal_with_risk`: портфельный бюджет, **P1.4**
+  совокупный направленный риск (`MAX_DIRECTIONAL_RISK_PCT`) и дневной лимит
+  потерь (`DAILY_LOSS_LIMIT_PCT`); P1.5 — trace несёт причинные ID сетапа,
+  `config_hash` и code SHA.
 
 ---
 
@@ -262,5 +278,16 @@ Pattern Engine → Feature Builder → Probability Engine → Risk Engine → Te
   доли считается до её `effective_at`, а не до времени опроса — поздний опрос
   не увеличивает издержки. Генерация live-входов и bar-level исследовательские
   прогоны (`engine.py`, с `MAX_TRADE_DURATION_BARS=72`) паритетом не называются.
+- **Наблюдаемость (P1.5, A11)** — `decision_traces` несёт причинные
+  ID/уровни сетапа (`causal_kind/ref/level/age_bars`, `trigger_*`, `zone_*`,
+  `contract_version/complete` + JSON `setup_contract`), `htf_direction`,
+  `causal_sl`, а также `config_hash` (sha256 конфиг-снимка) и
+  `strategy_version` у КАЖДОЙ трассировки, включая ранние отказы.
+  `feature_snapshot` всегда содержит `git_sha` (env `BOT_GIT_SHA`/`GIT_SHA` →
+  `git rev-parse` → `"unknown"`) и `config_hash`. Единые определения исходов —
+  `analytics/outcome_definitions.py`: `win = net_pnl > 0` после издержек,
+  событие выхода (TP/BE/SL/TTL) хранится отдельно, eob/конец данных —
+  `censored`; `get_outcome_stats` аддитивно отдаёт `outcome_classes`,
+  `event_counts`, `definition_version`.
 - `scenario_memory.record_outcome` — ожидаемое vs наблюдаемое для ML/weight_manager.
 - `circuit_breaker.py`: 3 HIT_SL → пауза 30 мин.

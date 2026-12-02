@@ -329,11 +329,14 @@ class TestFeatureSnapshot:
     """Tests for feature snapshot fields in DecisionTrace."""
 
     def test_feature_keys_defined(self):
-        assert len(FEATURE_KEYS) == 40  # 25 original + 6 Decision Intelligence + 9 B-011 V2 pipeline
+        # 25 original + 6 Decision Intelligence + 9 B-011 V2 + config_hash (P1.5)
+        assert len(FEATURE_KEYS) == 41
         assert "adx" in FEATURE_KEYS
         assert "rsi" in FEATURE_KEYS
         assert "regime" in FEATURE_KEYS
         assert "rr_ratio" in FEATURE_KEYS
+        # P1.5: идентификатор конфигурации рядом с версией кода
+        assert "config_hash" in FEATURE_KEYS
         # Decision Intelligence features
         assert "atr_pct" in FEATURE_KEYS
         assert "ema_slope_3" in FEATURE_KEYS
@@ -453,7 +456,10 @@ class TestFeatureSnapshot:
             assert row.adx is None
             assert row.rsi is None
             assert row.regime is None
-            assert row.strategy_version is None
+            # P1.5: version и config_hash есть у КАЖДОЙ трассировки (включая
+            # ранние отказы); config_snapshot по-прежнему не выдумывается.
+            assert row.strategy_version is not None
+            assert row.config_hash is not None
             assert row.config_snapshot is None
 
     @pytest.mark.asyncio
