@@ -150,22 +150,56 @@ Pattern Engine → Feature Builder → Probability Engine → Risk Engine → Te
   `fetch_ohlcv(symbol, tf, limit, drop_last, end_time)` — `end_time` (→ `endTime` в params) для
   загрузки истории; `since` передаётся kwarg'ом ccxt (→ `startTime`).
 - **Исторический кэш (backtest `--source=local`)**: `backtest/cache_ohlcv.py` хранит unified-свечи
-  15m в `ohlcv_cache/{SYMBOL}_{market}_15m.parquet` (zstd, колонки
-  `[timestamp(UTC), open, high, low, close, volume]`).
+  в `ohlcv_cache/{SYMBOL}_{market}_{tf}.parquet` (zstd, колонки
+  `[timestamp(UTC), open, high, low, close, volume]`). Базовый на диске — 15m; 1h/2h/4h/1d/1w
+  строятся ресемплингом; настоящая 1m-загрузка (`fetch_full_history(timeframe="1m")`,
+  по умолчанию ~30 дней) — для P0.3.
+  - **Граница записи (P0.2 §2.2 п.1)** — общая нормализация `normalize_ohlcv` для `save_unified`
+    и legacy `save_cached`/`save_cached_max`: индекс → UTC, проверки сетки `timeframe`,
+    уникальности, конечности OHLCV, геометрии (high ≥ max(o,c), low ≤ min(o,c)), `volume ≥ 0`;
+    пишутся только **закрытые** бары (`open_time + tf_ms <= as_of_utc`, `as_of` фиксируется
+    на границе). Дубликаты: идентичные схлопываются, противоречивые — приоритет времени
+    получения (keep-last; порядок строк = получение) с warning-ом.
+  - **Manifest** `*.manifest.json` рядом с parquet (P0.2 §2.2 п.4): биржа, market_type, символ,
+    вид цены (`price_kind=last`), TF, UTC-диапазон, объявленные gaps, момент записи, параметры
+    проверки, `sha256`+размер файла. Имя файла биржи не содержит — источники разводятся в
+    manifest; `range`/`gaps` — объявленное покрытие (пустая страница ≠ «данных нет»).
+  - **Безопасная запись (P0.2 §2.2 п.3)**: временный файл рядом + `os.replace` под межпроцессным
+    lock-файлом (`O_CREAT|O_EXCL`, stale 600 c, timeout 60 c) — сбой не уничтожает прежний
+    файл, `repair_ohlcv_cache.py` и scheduler не пишут один файл одновременно. `.done` —
+    маркер **завершения скачивания**, НЕ сертификат проверки.
+  - **Строгая проверка чтения** `verify_unified_file` (read-only): дубликаты, off-grid,
+    несортированность, нефинит/геометрия/volume, «незакрытая свеча» (позже `manifest.as_of_utc`),
+    расхождение с `manifest.range/gaps` и `sha256` («файл изменён без manifest»), неполное
+    покрытие запрошенного диапазона (pre-listing/unfetched = missing) — **ошибки**;
+    «устаревший хвост» (последний бар закрыт давно) — отдельный **warning**, не ошибка.
+    `load_unified(..., verify=True)` включает строгую проверку перед чтением.
   - **Backward-пагинация через `endTime`** (`_fetch_backward`): каждый батч запрашивается с
     `endTime`, следующий идёт строго до самой старой свечи предыдущего (минус 1ms). `since`
     не используется для истории: **BingX игнорирует `since` и хранит 15m только ~6 мес**;
     Binance отдаёт 3+ года. Стопы: пустой батч / `len < page_size` (история закончилась) /
     самая старая свеча ≤ `start_ms` (цель достигнута) / `endTime` не продвинулся назад.
-  - `fetch_full_history()` — полная загрузка за `--years` порциями `HISTORY_PAGE_SIZE=998`;
-    ретраи только на `ccxt.NetworkError`/`RateLimitExceeded` (backoff 1,2,4,8 c, макс 5 попыток);
-    после успеха пишет sidecar-маркер `.done`.
-  - `update_history()` — инкрементальное доливание от `last_ts+1ms` (backward от now до кэша);
-    нет файла/пуст/**нет маркера `.done`** → полная `fetch_full_history` (само-лечит частичные файлы).
+  - `fetch_full_history(years=None)` — полная загрузка: `years=None` → 3 года для 15m+,
+    30 дней для 1m (`ONE_MINUTE_DEFAULT_DAYS`); скачивает запрошенный TF как есть (не подменяет
+    на 15m). Ретраи только на `ccxt.NetworkError`/`RateLimitExceeded` (backoff 1,2,4,8 c,
+    макс 5 попыток). `.done` ставится только после успешной записи файла+manifest; пустая
+    выгрузка → ни файла, ни маркера.
+  - `update_history()` — долив с **перекрытием хвоста K=6** (`OVERLAP_BARS`,
+    `start = max_ts − (K−1)·tf`): ранний return «кэш актуален» и фильтр `new > max_ts` убраны —
+    хвост всегда перепроверяется; дубликаты перекрытия разрешаются в пользу **новой** строки
+    во всех слоях (keep-last); замена валидируется до записи, запись атомарная под lock.
+    Нет файла/пуст/нет `.done` → полная `fetch_full_history` (само-лечит частичные файлы).
   - `_history_is_complete()` (CLI) — полный, если есть маркер `.done` **и** свежайшая свеча
     не старше 3 дней (глубина не проверяется: для BingX полный файл ~6 мес, а не 3 года).
+    `.done` не подтверждает качество — см. `--verify`.
   - `backtest/resampler.py` — `resample_ohlcv` 15m→`1h/2h/4h/1D/W-MON` (pandas 3: `'h'`, недели
-    по понедельникам).
+    по понедельникам); частичные/неполные бакеты отбрасываются (counts == expected).
+  - **Ремонт** `scripts/repair_ohlcv_cache.py` (P0.2 §2.3, Q5): `--from --to --symbols
+    --timeframe --market-type --output-dir`; dry-run (default) показывает расхождения с
+    заранее объявленным допуском float (abs=1e-6, rel=1e-6; volume-расхождения публикуются
+    отдельно, не скрываются), `--apply` — атомарная замена диапазона (всё вне диапазона
+    сохраняется), `--verify` — read-only строгая проверка. Пустая страница/неполное покрытие →
+    exit 1; повторный `--apply` идемпотентен.
   - CLI: `python -m backtest.download_history --symbols ... --years 3` (semaphore 2,
     пропускает завершённые файлы).
   - Крон: `update_history_cache` каждые 15 мин (`scheduler/tasks.py`), ERROR в Telegram после 3 сбоев.

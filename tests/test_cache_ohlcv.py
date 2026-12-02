@@ -52,8 +52,14 @@ def _make_bad_ohlcv(periods: int) -> pd.DataFrame:
 
 
 def _df_from_ms(start_ms: int, count: int, freq: str = "15min") -> pd.DataFrame:
-    """Synthetic OHLCV DataFrame starting at a millisecond timestamp."""
-    idx = pd.date_range(pd.to_datetime(start_ms, unit="ms", utc=True),
+    """Synthetic OHLCV DataFrame starting at a millisecond timestamp.
+
+    P0.2: start_ms округляется ВНИЗ до сетки 15m — тестовые данные должны
+    быть валидными барами (проверка сетки на границе записи).
+    """
+    tf_ms = 15 * 60_000
+    aligned_ms = start_ms - (start_ms % tf_ms)
+    idx = pd.date_range(pd.to_datetime(aligned_ms, unit="ms", utc=True),
                         periods=count, freq=freq, tz="UTC")
     return pd.DataFrame(
         {
@@ -260,6 +266,17 @@ class TestFetchFullHistory:
         monkeypatch.setattr(ohlcv_cache.exchange_client, "connect", AsyncMock())
         monkeypatch.setattr(ohlcv_cache.asyncio, "sleep", AsyncMock())
 
+        # P0.2: фиксируем now на сетке 15m — батчи обязаны быть валидными
+        # барами (проверка сетки на границе записи).
+        fixed_now = datetime(2026, 6, 1, 12, 0, 0, tzinfo=timezone.utc)
+
+        class _FixedDatetime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return fixed_now if tz else fixed_now.replace(tzinfo=None)
+
+        monkeypatch.setattr(ohlcv_cache, "datetime", _FixedDatetime)
+
         page_size = 5
         tf_ms = 15 * 60_000
         calls: list[dict] = []
@@ -269,10 +286,13 @@ class TestFetchFullHistory:
                 "symbol": symbol, "timeframe": timeframe,
                 "end_time": end_time, "drop_last": drop_last, "limit": limit,
             })
+            # Биржа возвращает бары, оканчивающиеся на последний бар <= end_time
+            # (последний бар может быть незакрытым — отсекает save-граница).
+            e = end_time - (end_time % tf_ms)
             if len(calls) < 3:
-                # батч — окно [end_time - (page_size-1)*tf, end_time] по возрастанию
-                return _df_from_ms(end_time - (page_size - 1) * tf_ms, page_size)
-            return _df_from_ms(end_time - tf_ms, 2)  # partial → история закончилась
+                # батч — окно [e - (page_size-1)*tf, e] по возрастанию
+                return _df_from_ms(e - (page_size - 1) * tf_ms, page_size)
+            return _df_from_ms(e - tf_ms, 2)  # partial → история закончилась
 
         monkeypatch.setattr(ohlcv_cache.exchange_client, "fetch_ohlcv", fake_fetch)
 
@@ -284,20 +304,24 @@ class TestFetchFullHistory:
         b1, b2, b3 = calls
         assert b1["symbol"] == "TEST/USDT"
         assert b1["timeframe"] == "15m"
-        assert b1["end_time"] is not None
+        assert b1["end_time"] == int(fixed_now.timestamp() * 1000)
         assert b1["drop_last"] is False
         assert b1["limit"] == page_size
         # следующий батч идёт строго до самой старой свечи предыдущего (минус 1ms)
         assert b2["end_time"] == b1["end_time"] - (page_size - 1) * tf_ms - 1
-        assert b3["end_time"] == b2["end_time"] - (page_size - 1) * tf_ms - 1
+        # третий — до сеточного хвоста второго батча (end_time ≡ -1ms от сетки)
+        e2 = b2["end_time"] - (b2["end_time"] % tf_ms)
+        assert b3["end_time"] == e2 - (page_size - 1) * tf_ms - 1
 
-        # файл сохранён с правильным числом свечей (5+5+2) и помечен как полный
+        # файл сохранён с правильным числом свечей и помечен как полный
         path = ohlcv_cache.unified_cache_path("TEST/USDT", "swap", "15m")
         assert path.exists()
         assert ohlcv_cache._marker_exists(path)
         df = pd.read_parquet(path)
-        assert len(df) == page_size + page_size + 2
-        assert df.index.is_monotonic_increasing
+        # 5+5+2 минус незакрытый бар «now» (open bar) → 11 (P0.2: T2)
+        assert len(df) == 11
+        assert df["timestamp"].is_monotonic_increasing
+        assert df["timestamp"].is_unique
 
     @pytest.mark.asyncio
     async def test_stops_at_start_ms_cutoff(self, tmp_path, monkeypatch):
@@ -516,7 +540,9 @@ class TestUpdateHistory:
         monkeypatch.setattr(ohlcv_cache.exchange_client, "connect", AsyncMock())
 
         async def fake_fetch(symbol, timeframe, limit=998, drop_last=True, end_time=None):
-            return _df_from_ms(end_time - 9 * 15 * 60_000, 10)
+            # 10 закрытых баров: последний = floor(now) - 15m (open bar
+            # отсекается границей записи — P0.2/T2)
+            return _df_from_ms(end_time - 10 * 15 * 60_000, 10)
 
         monkeypatch.setattr(ohlcv_cache.exchange_client, "fetch_ohlcv", fake_fetch)
 

@@ -46,6 +46,10 @@ def _history_is_complete(
     Полагаемся на sidecar-маркер ``.done`` (ставится при успешной полной
     загрузке), а не на глубину ``years``: BingX хранит 15m только ~6 мес,
     поэтому для него полный файл — это ~6 мес, а не 3 года.
+
+    P0.2: ``.done`` — маркер ЗАВЕРШЕНИЯ скачивания, а НЕ сертификат проверки
+    данных. Качество/покрытие проверяет ``verify_unified_file`` (read-only)
+    и ``scripts/repair_ohlcv_cache.py --verify``.
     """
     path = unified_cache_path(symbol, market_type, timeframe)
     if not path.exists() or not _marker_exists(path):

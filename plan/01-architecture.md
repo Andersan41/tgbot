@@ -87,7 +87,9 @@ monitoring/metrics.py       # Prometheus: signals_total, scan_duration, context_
 backtest/
   engine.py                # CLI backtest: --source live|local (читает 15m-кэш + ресемплинг)
   resampler.py             # resample_ohlcv 15m→1h/2h/4h/1d/1w (pandas 3: '1h','1D','W-MON')
-  cache_ohlcv.py           # unified 15m parquet-кэш (ohlcv_cache/), fetch_full_history / update_history
+  cache_ohlcv.py           # unified parquet-кэш (ohlcv_cache/): boundary-валидация (только закрытые
+                           #   бары, UTC/сетка/геометрия), manifest+sha, atomic write + lock,
+                           #   verify_unified_file, fetch_full_history / update_history
   download_history.py      # CLI: python -m backtest.download_history (3 года 15m, semaphore)
   __main__.py              # точка входа для download_history
 analytics/                  # daily_report, gate_funnel, performance, calibration, и др.

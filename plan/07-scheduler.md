@@ -13,7 +13,10 @@
 | `update_history_cache` | `CronTrigger(minute="*/15")` (`tasks.py:46-54`) | инкрементальное обновление 15m-кэша `ohlcv_cache/` (backtest `--source=local`) |
 
 `_update_history_job` (`tasks.py:96-129`):
-- для каждого активного символа → `backtest.cache_ohlcv.update_history()` (+N свечей).
+- для каждого активного символа → `backtest.cache_ohlcv.update_history()` (+N новых/уточнённых
+  свечей). P0.2: ранний return «кэш актуален» убран — докачивается хвост с перекрытием
+  `OVERLAP_BARS=6` (`start = max_ts − 5·tf`), новая строка побеждает в перекрытии; запись —
+  атомарная, под lock-файлом (гонка с `scripts/repair_ohlcv_cache.py` исключена).
 - не роняет scheduler при ошибках; после **3 сбоев подряд** шлёт ERROR в Telegram через
   `bot.notifier.send_error_alert` и сбрасывает счётчик (`_history_failures`).
 
