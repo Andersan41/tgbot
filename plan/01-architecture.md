@@ -93,6 +93,7 @@ backtest/
   engine.py                # CLI backtest: --source live|local (читает 15m-кэш + ресемплинг)
   resampler.py             # resample_ohlcv 15m→1h/2h/4h/1d/1w (pandas 3: '1h','1D','W-MON')
   minute_parity.py         # P0.3: минутный backtest-адаптер паритета (общий walker+costs, strict 1m, eob censored, net-агрегаты)
+  variant_runner.py        # P2: протокол вариантов (фиксированный список, overrides конфига, net-метрики, хроно-split, цена отказа)
   cache_ohlcv.py           # unified parquet-кэш (ohlcv_cache/): boundary-валидация (только закрытые
                            #   бары, UTC/сетка/геометрия), manifest+sha, atomic write + lock,
                            #   verify_unified_file, fetch_full_history / update_history

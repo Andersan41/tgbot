@@ -155,6 +155,7 @@ class PatternEngine:
         max_sweep_age_bars: int = 40,
         max_bos_age_bars: int = 10,
         require_bos_close_confirm: bool = True,
+        continuation_require_zone: bool = False,
         poi_entry_enabled: bool = True,
         poi_min_quality: float = 30.0,
     ):
@@ -166,6 +167,7 @@ class PatternEngine:
         self.max_sweep_age_bars = max_sweep_age_bars
         self.max_bos_age_bars = max_bos_age_bars
         self.require_bos_close_confirm = require_bos_close_confirm
+        self.continuation_require_zone = continuation_require_zone
         self.poi_entry_enabled = poi_entry_enabled
         self.poi_min_quality = poi_min_quality
 
@@ -216,7 +218,10 @@ class PatternEngine:
         # ═══ CONTINUATION PATH ═══
         # Trend → BOS + Sweep (only if reversal not found)
         if not reversal.detected:
-            continuation = self._try_continuation(structure, sweeps, df=df)
+            continuation = self._try_continuation(
+                structure, sweeps, df=df,
+                order_blocks=order_blocks, fvgs=fvgs,
+            )
             if continuation.detected:
                 direction = continuation.direction
                 setup_type = "continuation"
@@ -434,6 +439,8 @@ class PatternEngine:
         max_sweep_age_bars: Optional[int] = None,
         df: Optional[pd.DataFrame] = None,
         max_bos_age_bars: Optional[int] = None,
+        order_blocks=None,
+        fvgs=None,
     ) -> ICTSetup:
         """Try to detect a CONTINUATION setup: trend + BOS + sweep.
 
@@ -523,6 +530,30 @@ class PatternEngine:
                     rejection_reason=(
                         f"continuation: BOS too old "
                         f"(age {bos_age} > limit {max_bos_age_bars})"
+                    ),
+                )
+
+        # 2.6 P2-кандидат: continuation только с активной OB/FVG-зоной нужного
+        # направления (причинный POI). По умолчанию выключено — это вариант
+        # для A/B (см. backtest/variant_runner.py), а не текущее правило.
+        if self.continuation_require_zone:
+            want_type = "bullish" if direction == "buy" else "bearish"
+            has_zone = any(
+                getattr(ob, "type", None) == want_type
+                and not getattr(ob, "mitigated", False)
+                for ob in (order_blocks or [])
+            ) or any(
+                getattr(gap, "type", None) == want_type
+                and not getattr(gap, "filled", False)
+                for gap in (fvgs or [])
+            )
+            if not has_zone:
+                return ICTSetup(
+                    detected=False,
+                    has_bos=has_bos, bos_type=bos_type,
+                    structure_trend=trend,
+                    rejection_reason=(
+                        f"continuation: no causal OB/FVG zone ({want_type})"
                     ),
                 )
 
@@ -1282,6 +1313,7 @@ def _create_pattern_engine():
             max_sweep_age_bars=config.pattern_engine.max_sweep_age_bars,
             max_bos_age_bars=config.pattern_engine.max_bos_age_bars,
             require_bos_close_confirm=config.pattern_engine.require_bos_close_confirm,
+            continuation_require_zone=config.pattern_engine.continuation_require_zone,
             poi_entry_enabled=config.pattern_engine.poi_entry_enabled,
             poi_min_quality=config.pattern_engine.poi_min_quality,
         )

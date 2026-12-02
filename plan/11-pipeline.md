@@ -289,5 +289,14 @@ Pattern Engine → Feature Builder → Probability Engine → Risk Engine → Te
   событие выхода (TP/BE/SL/TTL) хранится отдельно, eob/конец данных —
   `censored`; `get_outcome_stats` аддитивно отдаёт `outcome_classes`,
   `event_counts`, `definition_version`.
+- **Проверка вариантов (P2)** — `backtest/variant_runner.py`: заранее
+  зафиксированный список вариантов (`PREDECLARED_VARIANTS`: контроль,
+  continuation-с-зоной, require_entry_zone, HTF-hard, 2R/3R, SL 2 ATR),
+  неизменный контроль, overrides конфига с восстановлением, net-метрики
+  (win по net, PF, sum/avg net R, max DD в R) на in-sample и
+  out-of-sample (хронологический split по индексу свечей) и «цена отказа»
+  (потерянные/добавленные сделки и их нетто-R). CLI читает проверенный
+  15m-кэш P0.2. Прогон на реальных данных — условие приёмки, unit-тесты
+  проверяют только протокол/арифметику.
 - `scenario_memory.record_outcome` — ожидаемое vs наблюдаемое для ML/weight_manager.
 - `circuit_breaker.py`: 3 HIT_SL → пауза 30 мин.

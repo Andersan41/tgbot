@@ -673,6 +673,12 @@ class PatternEngineConfig:
     require_bos_close_confirm: bool = (
         os.getenv("PATTERN_REQUIRE_BOS_CLOSE_CONFIRM", "true").lower() == "true"
     )
+    # P2-кандидат: continuation допускается только при наличии активной
+    # OB/FVG-зоны нужного направления (причинный POI). default off — это
+    # вариант для A/B, а не текущее правило.
+    continuation_require_zone: bool = (
+        os.getenv("PATTERN_CONTINUATION_REQUIRE_ZONE", "false").lower() == "true"
+    )
     # Enable POI-based entry: if price is in OB/FVG zone aligned with trend,
     # enter without requiring BOS+sweep (like other ICT bots).
     poi_entry_enabled: bool = os.getenv("PATTERN_POI_ENTRY_ENABLED", "true").lower() == "true"
@@ -1189,6 +1195,7 @@ def build_config_snapshot() -> str:
         "double_sweep_enabled": config.liquidity.double_sweep_enabled,
         "max_bos_age_bars": config.pattern_engine.max_bos_age_bars,
         "require_bos_close_confirm": config.pattern_engine.require_bos_close_confirm,
+        "continuation_require_zone": config.pattern_engine.continuation_require_zone,
         "max_fvg_age_candles": config.pattern_engine.max_fvg_age_candles,
         "poi_entry_enabled": config.pattern_engine.poi_entry_enabled,
         "poi_min_quality": config.pattern_engine.poi_min_quality,

@@ -124,6 +124,7 @@ MARKET_TYPE=swap
 | `STRUCTURE_LOOKBACK` | `50` |
 | `PATTERN_MAX_BOS_AGE_BARS` | `10` | макс возраст последнего BOS (бары) для continuation в `PatternEngineConfig`. P1.2: возраст считается от МОМЕНТА ПОДТВЕРЖДЕНИЯ (закрытый бар, закрытие за прежним уровнем), а не от вершины свинга; старый BOS → `continuation: BOS too old`. `0` = выкл; при `df=None` проверка пропускается |
 | `PATTERN_REQUIRE_BOS_CLOSE_CONFIRM` | `true` | P1.2: формальное правило пробоя — BOS/CHoCH является триггером только если ЗАКРЫТЫЙ бар закрылся за конкретным прежним уровнем (`broken_level`). `false` — легаси-режим «нового экстремума» (только изолированные тесты/A-B; паритетом не называется) |
+| `PATTERN_CONTINUATION_REQUIRE_ZONE` | `false` | P2-кандидат: continuation допускается только при активной OB/FVG-зоне нужного направления (причинный POI). Включать как вариант A/B (`backtest/variant_runner.py`), не как текущее правило |
 
 ## Деривативы (DerivativesConfig)
 
