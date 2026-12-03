@@ -81,14 +81,16 @@ class TestBaseRiskCap:
 class TestConfidenceRange:
     # Confidence out of [0, 1] is rejected up-front (validate block), so a
     # 0-100 scale caller can never blow up the Kelly term.
-    # P1.3: Kelly учитывает издержки оборота (0.20% при SL 1% = 0.2R) и
-    # частичный выход. RR = 1.5 (passes MIN_RR_THRESHOLD for both the .env
-    # value 2.0 and the code default 1.5). p_tp=0.4826 @ RR=1.5 → cost-aware
+    # P1.3: Kelly учитывает издержки оборота (0.20% при SL 1% = 0.2R).
+    # RR = 2.0 — проходит жёсткий RR-gate и при .env MIN_RR_THRESHOLD=2.0,
+    # и при дефолте 1.5 (вариант RR=1.5 блокируется гейтом в .env-среде).
+    # p_tp=0.403 @ RR=2: b = 2.0 − 0.2 = 1.8, loss = 1 + 0.2 = 1.2,
+    # f = (0.403×1.8 − 0.597×1.2)/1.8 = 0.009/1.8 = 0.005 → cost-aware
     # Kelly 0.005 → 0.5% risk with confidence=1.0 — strictly below
     # base_risk_pct, so the sizing is observable instead of being swallowed
     # by the base cap.
-    ARGS = dict(entry_price=50000.0, sl=49500.0, tp=50750.0, atr_pct=1.5,
-                p_tp=0.4826, mss_quality=0, atr=500.0, sl_source="atr")
+    ARGS = dict(entry_price=50000.0, sl=49500.0, tp=51000.0, atr_pct=1.5,
+                p_tp=0.403, mss_quality=0, atr=500.0, sl_source="atr")
 
     def test_percentage_scale_confidence_rejected(self, engine):
         dec = engine.evaluate(portfolio=PortfolioState(), confidence=33.67, **self.ARGS)

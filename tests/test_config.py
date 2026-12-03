@@ -94,6 +94,10 @@ class TestTradingConfig:
 
 class TestAppConfig:
     def test_database_url_from_env(self):
+        if os.environ.get("DATABASE_URL"):
+            # Изолированный прогон (план Astra §7.1) явно переопределяет
+            # DATABASE_URL на временную БД — проверка дефолта неприменима.
+            pytest.skip("DATABASE_URL explicitly overridden for isolated run")
         cfg = AppConfig()
         assert "signals.db" in cfg.database_url
 

@@ -108,6 +108,10 @@ class TestDirectionalRisk:
     async def test_total_cap_still_applies(self, monkeypatch):
         # направленный лимит отключён — общий портфельный cap остаётся
         monkeypatch.setattr(config.risk_engine, "max_directional_risk_pct", 10.0)
+        # .env поднимает MAX_PORTFOLIO_RISK_PCT до 10.0; тест фиксирует
+        # бюджет 3.0 явно (как в дефолте кода), чтобы проверка гейта
+        # risk_budget не зависела от окружения
+        monkeypatch.setattr(config, "max_portfolio_risk_pct", 3.0)
         for _ in range(4):
             sig, error = await _admit("BUY", 0.7)
             assert error is None and sig is not None
