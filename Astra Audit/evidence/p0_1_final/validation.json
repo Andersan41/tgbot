@@ -1,0 +1,106 @@
+{
+  "date": "2026-12-01",
+  "timezone": "Europe/Minsk",
+  "before": {
+    "root": {
+      "sha256": "3c219329d1d870728d64f94cde1e16feb35b80ff41ae14f7b7a42233ebaa23c7",
+      "files": 288
+    },
+    "worktree": {
+      "sha256": "38804ceea1028b6c7e5a3dd1b233fc504585384409ead2ac69b3d4839f4d4890",
+      "files": 333
+    }
+  },
+  "after": {
+    "root": {
+      "sha256": "3c219329d1d870728d64f94cde1e16feb35b80ff41ae14f7b7a42233ebaa23c7",
+      "files": 288
+    },
+    "worktree": {
+      "sha256": "38804ceea1028b6c7e5a3dd1b233fc504585384409ead2ac69b3d4839f4d4890",
+      "files": 333
+    }
+  },
+  "unchanged": true,
+  "pytest_exit_code": 0,
+  "adapter_stale_batch_rejected": true,
+  "pure_checks": [
+    {
+      "name": "R2_known_open_full_tp",
+      "passed": true,
+      "details": [
+        {
+          "kind": "TP2",
+          "price": 110.0,
+          "effective_at": "2026-06-01 00:00:00+00:00",
+          "ambiguous": false,
+          "key": "TP2:candle:20260601T000000:0"
+        }
+      ]
+    },
+    {
+      "name": "R2_known_open_after_partial_tp2",
+      "passed": true,
+      "details": [
+        {
+          "kind": "TP2",
+          "price": 110.0,
+          "effective_at": "2026-06-01 00:00:00+00:00",
+          "ambiguous": false,
+          "key": "TP2:candle:20260601T000000:0"
+        }
+      ]
+    },
+    {
+      "name": "R5_unsorted_window",
+      "passed": true,
+      "details": {
+        "exception": "ValueError",
+        "message": "candle observations must be strictly ordered by minute (got 2026-06-01 00:00:00+00:00 after 2026-06-01 00:01:00+00:00)"
+      }
+    },
+    {
+      "name": "R5_conflicting_duplicate",
+      "passed": true,
+      "details": {
+        "exception": "ValueError",
+        "message": "candle observations must be strictly ordered by minute (got 2026-06-01 00:00:00+00:00 after 2026-06-01 00:00:00+00:00)"
+      }
+    },
+    {
+      "name": "R5_partial_share_150_percent",
+      "passed": true,
+      "details": {
+        "exception": "ValueError",
+        "message": "invalid partial_share: 1.5"
+      }
+    },
+    {
+      "name": "R5_future_ticker",
+      "passed": true,
+      "details": {
+        "exception": "ValueError",
+        "message": "ticker observation in the future: 2026-06-01 00:20:00+00:00 > 2026-06-01 00:10:00+00:00"
+      }
+    },
+    {
+      "name": "R3_ticker_partial_can_return_to_entry_minute",
+      "passed": true,
+      "details": {
+        "events": [
+          {
+            "kind": "PARTIAL",
+            "price": 105.0,
+            "effective_at": "2026-06-01 00:00:20+00:00",
+            "ambiguous": false,
+            "key": "PARTIAL:ticker:20260601T000020:0"
+          }
+        ],
+        "cursor": "2026-06-01 00:00:00+00:00",
+        "resume_from": "2026-06-01 00:01:00+00:00"
+      }
+    }
+  ],
+  "runtime": "socket-free asyncio policy; real SQLAlchemy/aiosqlite/SQLite; network mocked",
+  "full_suite_repeated": false
+}

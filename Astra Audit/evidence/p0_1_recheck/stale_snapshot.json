@@ -1,0 +1,16 @@
+{
+  "case": "stale adapter snapshot; unchanged cursor and resume_from",
+  "newer_applied": true,
+  "older_applied": true,
+  "expected_older_applied": false,
+  "before_stale": {
+    "checked_at": "2026-06-01 00:00:40",
+    "execution_quality": "degraded",
+    "processed_through": "2026-06-01 00:00:00"
+  },
+  "after_stale": {
+    "checked_at": "2026-06-01 00:00:20",
+    "execution_quality": "ok",
+    "processed_through": "2026-06-01 00:00:00"
+  }
+}

@@ -1,0 +1,43 @@
+{
+  "checked_at_utc": "2026-11-30T19:09:37.067923+00:00",
+  "git_head": "18027470ff1d16e98c80b6e509624150521d8141",
+  "head_unchanged": true,
+  "tracked_inputs_checked": 287,
+  "changed_tracked_inputs_since_collection": [],
+  "db_hash_unchanged": true,
+  "git_status_matches_initial": true,
+  "env_mtime_utc": "2026-10-20T09:12:23.929415+00:00",
+  "env_mtime_precedes_collection": true,
+  "checks": {
+    "all_92_signals": true,
+    "closed_87_open_5": true,
+    "positive_15": true,
+    "r_formula": true,
+    "r_sum": true,
+    "pf_r": true,
+    "cost_decomposition": true,
+    "per_tf_counts": true,
+    "per_tf_r_sum": true,
+    "untrusted_cache_flag": true,
+    "sync_tests_passed": true,
+    "tp2_event_loss_reproduced": true,
+    "be_event_loss_reproduced": true,
+    "cache_freeze_reproduced": true,
+    "mtt_103_signals": true,
+    "mtt_source_unchanged": true,
+    "mtt_101_crypto_2_fx": true,
+    "mtt_only_4_closures": true
+  },
+  "local_links_checked": 88,
+  "local_link_errors": [],
+  "audit_script_parse_errors": [],
+  "sensitive_value_hits": [],
+  "figure_visual_review": "audit_overview.png inspected: labels readable, all four panels visible",
+  "limitations": [
+    "Original tracked files and DB are compared to the initial audit manifest, not to clean Git HEAD.",
+    ".env was not hashed initially; last-write timestamp predates collection. No audit operation wrote it.",
+    "Only the selected synchronous tests ran to completion; no full async/integration pass is claimed.",
+    "Link validation checks existence and line bounds, not semantic correctness of each citation."
+  ],
+  "passed": true
+}

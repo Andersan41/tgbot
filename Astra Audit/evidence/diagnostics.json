@@ -1,0 +1,76 @@
+{
+  "price_matches": 5,
+  "open_matches": 92,
+  "n_checks": 92,
+  "continuation_bos_reconstructed": 66,
+  "continuation_bos_age_median": 29.5,
+  "continuation_bos_older_than_10": 60,
+  "sl_later_original_tp2_touched": 21,
+  "sl_later_original_tp1_touched": 32,
+  "sl_later_censored": 1,
+  "sl_paths": 67,
+  "max_active_count": 16,
+  "max_active_risk_pct": 9.6,
+  "max_same_direction_count": 15,
+  "max_risk_snapshot": {
+    "timestamp": "2026-10-15 16:19:47.570613",
+    "ids": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16
+    ],
+    "count": 16,
+    "risk_pct": 9.6,
+    "directions": {
+      "SELL": 14,
+      "BUY": 2
+    }
+  },
+  "log_event_counts": {
+    "circuit_breaker_activated": 23,
+    "outcome_history_incomplete": 57,
+    "ticker_only_fallback": 2,
+    "missing_minutes": 0,
+    "pattern_analysis_failed": 0,
+    "sl_tight_soft": 10,
+    "sl_wide_soft": 8,
+    "signals_emitted": 92,
+    "not_armed_setups": 365,
+    "setup_total": 401,
+    "timeframe_scans": 353
+  },
+  "mfe_negative_count": 70,
+  "mae_negative_count": 8,
+  "entry_age_minutes_median": {
+    "15m": 3.121140483333331,
+    "1h": 32.99334063333335,
+    "4h": 92.82227633333332
+  },
+  "entry_drift_abs_pct_max": {
+    "15m": 0.725764644893731,
+    "1h": 0.5566741679497853,
+    "4h": 3.3279754511580384
+  },
+  "sl_hold_under_1h": 28,
+  "risk_at_base_0_6_count": 69,
+  "sl_under_0_4_pct_count": 8,
+  "sl_under_1_pct_count": 38,
+  "sl_over_1_5_pct_count": 36,
+  "cache_probe_valid_for_exact_replay": false,
+  "cache_probe_warning": "87 of 92 closes differ from saved live trace candles. BOS-age and later-target probes in these files are exploratory only and must not be used as strategy performance evidence. Cache update also freezes partial candles (see reproductions.json).",
+  "median_abs_cache_close_difference_pct": 0.3073858871717128,
+  "max_abs_cache_close_difference_pct": 1.6082483311669746
+}

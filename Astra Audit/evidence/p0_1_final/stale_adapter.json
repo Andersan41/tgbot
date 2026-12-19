@@ -1,0 +1,18 @@
+{
+  "case": "two actual check_open_outcomes calls; older delayed before apply",
+  "apply_results": {
+    "newer": true,
+    "older": false
+  },
+  "before_older_commit": {
+    "checked_at": "2026-06-01 00:00:40",
+    "execution_quality": "degraded",
+    "processed_through": "2026-06-01 00:00:00"
+  },
+  "after_older_commit": {
+    "checked_at": "2026-06-01 00:00:40",
+    "execution_quality": "degraded",
+    "processed_through": "2026-06-01 00:00:00"
+  },
+  "expected": "older batch rejected; checked_at=00:00:40 and degraded retained"
+}

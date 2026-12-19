@@ -1,0 +1,247 @@
+[
+  {
+    "file": "1000PEPE_USDT_swap_15m.parquet",
+    "rows": 111478,
+    "time_column": "timestamp",
+    "first": "2023-08-17 16:00:00+00:00",
+    "last": "2026-10-21 21:15:00+00:00"
+  },
+  {
+    "file": "AAVE_USDT_swap_15m.parquet",
+    "rows": 111478,
+    "time_column": "timestamp",
+    "first": "2023-08-17 16:00:00+00:00",
+    "last": "2026-10-21 21:15:00+00:00"
+  },
+  {
+    "file": "ADA_USDT_swap_15m.parquet",
+    "rows": 111480,
+    "time_column": "timestamp",
+    "first": "2023-08-17 15:30:00+00:00",
+    "last": "2026-10-21 21:15:00+00:00"
+  },
+  {
+    "file": "APE_USDT_swap_15m.parquet",
+    "rows": 111477,
+    "time_column": "timestamp",
+    "first": "2023-08-17 16:15:00+00:00",
+    "last": "2026-10-21 21:15:00+00:00"
+  },
+  {
+    "file": "APT_USDT_swap_15m.parquet",
+    "rows": 111479,
+    "time_column": "timestamp",
+    "first": "2023-08-17 15:45:00+00:00",
+    "last": "2026-10-21 21:15:00+00:00"
+  },
+  {
+    "file": "ARB_USDT_swap_15m.parquet",
+    "rows": 111479,
+    "time_column": "timestamp",
+    "first": "2023-08-17 15:45:00+00:00",
+    "last": "2026-10-21 21:15:00+00:00"
+  },
+  {
+    "file": "ATOM_USDT_swap_15m.parquet",
+    "rows": 111480,
+    "time_column": "timestamp",
+    "first": "2023-08-17 15:30:00+00:00",
+    "last": "2026-10-21 21:15:00+00:00"
+  },
+  {
+    "file": "AVAX_USDT_swap_15m.parquet",
+    "rows": 111480,
+    "time_column": "timestamp",
+    "first": "2023-08-17 15:30:00+00:00",
+    "last": "2026-10-21 21:15:00+00:00"
+  },
+  {
+    "file": "BCH_USDT_swap_15m.parquet",
+    "rows": 111479,
+    "time_column": "timestamp",
+    "first": "2023-08-17 15:45:00+00:00",
+    "last": "2026-10-21 21:15:00+00:00"
+  },
+  {
+    "file": "BNB_USDT_swap_15m.parquet",
+    "rows": 111480,
+    "time_column": "timestamp",
+    "first": "2023-08-17 15:30:00+00:00",
+    "last": "2026-10-21 21:15:00+00:00"
+  },
+  {
+    "file": "BTC_USDT_swap_15m.parquet",
+    "rows": 111485,
+    "time_column": "timestamp",
+    "first": "2023-08-17 14:00:00+00:00",
+    "last": "2026-10-21 21:00:00+00:00"
+  },
+  {
+    "file": "CRV_USDT_swap_15m.parquet",
+    "rows": 111477,
+    "time_column": "timestamp",
+    "first": "2023-08-17 16:15:00+00:00",
+    "last": "2026-10-21 21:15:00+00:00"
+  },
+  {
+    "file": "DOGE_USDT_swap_15m.parquet",
+    "rows": 111479,
+    "time_column": "timestamp",
+    "first": "2023-08-17 15:45:00+00:00",
+    "last": "2026-10-21 21:15:00+00:00"
+  },
+  {
+    "file": "DOT_USDT_swap_15m.parquet",
+    "rows": 111480,
+    "time_column": "timestamp",
+    "first": "2023-08-17 15:30:00+00:00",
+    "last": "2026-10-21 21:15:00+00:00"
+  },
+  {
+    "file": "ETH_USDT_swap_15m.parquet",
+    "rows": 111485,
+    "time_column": "timestamp",
+    "first": "2023-08-17 14:00:00+00:00",
+    "last": "2026-10-21 21:00:00+00:00"
+  },
+  {
+    "file": "FET_USDT_swap_15m.parquet",
+    "rows": 111478,
+    "time_column": "timestamp",
+    "first": "2023-08-17 16:00:00+00:00",
+    "last": "2026-10-21 21:15:00+00:00"
+  },
+  {
+    "file": "INJ_USDT_swap_15m.parquet",
+    "rows": 111479,
+    "time_column": "timestamp",
+    "first": "2023-08-17 15:45:00+00:00",
+    "last": "2026-10-21 21:15:00+00:00"
+  },
+  {
+    "file": "LDO_USDT_swap_15m.parquet",
+    "rows": 111478,
+    "time_column": "timestamp",
+    "first": "2023-08-17 16:00:00+00:00",
+    "last": "2026-10-21 21:15:00+00:00"
+  },
+  {
+    "file": "LINK_USDT_swap_15m.parquet",
+    "rows": 111486,
+    "time_column": "timestamp",
+    "first": "2023-08-17 14:00:00+00:00",
+    "last": "2026-10-21 21:15:00+00:00"
+  },
+  {
+    "file": "LTC_USDT_swap_15m.parquet",
+    "rows": 111480,
+    "time_column": "timestamp",
+    "first": "2023-08-17 15:30:00+00:00",
+    "last": "2026-10-21 21:15:00+00:00"
+  },
+  {
+    "file": "NEAR_USDT_swap_15m.parquet",
+    "rows": 111480,
+    "time_column": "timestamp",
+    "first": "2023-08-17 15:30:00+00:00",
+    "last": "2026-10-21 21:15:00+00:00"
+  },
+  {
+    "file": "OP_USDT_swap_15m.parquet",
+    "rows": 111479,
+    "time_column": "timestamp",
+    "first": "2023-08-17 15:45:00+00:00",
+    "last": "2026-10-21 21:15:00+00:00"
+  },
+  {
+    "file": "PENDLE_USDT_swap_15m.parquet",
+    "rows": 111477,
+    "time_column": "timestamp",
+    "first": "2023-08-17 16:15:00+00:00",
+    "last": "2026-10-21 21:15:00+00:00"
+  },
+  {
+    "file": "POL_USDT_swap_15m.parquet",
+    "rows": 73765,
+    "time_column": "timestamp",
+    "first": "2024-09-13 12:15:00+00:00",
+    "last": "2026-10-21 21:15:00+00:00"
+  },
+  {
+    "file": "SNX_USDT_swap_15m.parquet",
+    "rows": 111477,
+    "time_column": "timestamp",
+    "first": "2023-08-17 16:15:00+00:00",
+    "last": "2026-10-21 21:15:00+00:00"
+  },
+  {
+    "file": "SOL_USDT_swap_15m.parquet",
+    "rows": 111486,
+    "time_column": "timestamp",
+    "first": "2023-08-17 14:00:00+00:00",
+    "last": "2026-10-21 21:15:00+00:00"
+  },
+  {
+    "file": "STG_USDT_swap_15m.parquet",
+    "rows": 108870,
+    "time_column": "timestamp",
+    "first": "2023-08-17 16:00:00+00:00",
+    "last": "2026-09-24 17:15:00+00:00"
+  },
+  {
+    "file": "SUI_USDT_swap_15m.parquet",
+    "rows": 111479,
+    "time_column": "timestamp",
+    "first": "2023-08-17 15:45:00+00:00",
+    "last": "2026-10-21 21:15:00+00:00"
+  },
+  {
+    "file": "TAO_USDT_swap_15m.parquet",
+    "rows": 88636,
+    "time_column": "timestamp",
+    "first": "2024-04-11 14:30:00+00:00",
+    "last": "2026-10-21 21:15:00+00:00"
+  },
+  {
+    "file": "TIA_USDT_swap_15m.parquet",
+    "rows": 104270,
+    "time_column": "timestamp",
+    "first": "2023-10-31 18:00:00+00:00",
+    "last": "2026-10-21 21:15:00+00:00"
+  },
+  {
+    "file": "UNI_USDT_swap_15m.parquet",
+    "rows": 111478,
+    "time_column": "timestamp",
+    "first": "2023-08-17 16:00:00+00:00",
+    "last": "2026-10-21 21:15:00+00:00"
+  },
+  {
+    "file": "WIF_USDT_swap_15m.parquet",
+    "rows": 96701,
+    "time_column": "timestamp",
+    "first": "2024-01-18 14:15:00+00:00",
+    "last": "2026-10-21 21:15:00+00:00"
+  },
+  {
+    "file": "XRP_USDT_swap_15m.parquet",
+    "rows": 111480,
+    "time_column": "timestamp",
+    "first": "2023-08-17 15:30:00+00:00",
+    "last": "2026-10-21 21:15:00+00:00"
+  },
+  {
+    "file": "ZEC_USDT_swap_15m.parquet",
+    "rows": 111477,
+    "time_column": "timestamp",
+    "first": "2023-08-17 16:15:00+00:00",
+    "last": "2026-10-21 21:15:00+00:00"
+  },
+  {
+    "file": "ZRO_USDT_swap_15m.parquet",
+    "rows": 81916,
+    "time_column": "timestamp",
+    "first": "2024-06-20 14:30:00+00:00",
+    "last": "2026-10-21 21:15:00+00:00"
+  }
+]

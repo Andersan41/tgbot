@@ -1,0 +1,330 @@
+[
+  {
+    "line": 658,
+    "text": "2026-10-15 20:17:00 | WARNING  | scheduler.circuit_breaker:81 - Circuit breaker ACTIVATED: 3 consecutive losses. Scanning paused for 30 minutes (until 17:47:00)"
+  },
+  {
+    "line": 735,
+    "text": "2026-10-15 20:32:00 | WARNING  | scheduler.circuit_breaker:81 - Circuit breaker ACTIVATED: 5 consecutive losses. Scanning paused for 30 minutes (until 18:02:00)"
+  },
+  {
+    "line": 809,
+    "text": "2026-10-15 20:47:00 | WARNING  | scheduler.circuit_breaker:81 - Circuit breaker ACTIVATED: 4 consecutive losses. Scanning paused for 30 minutes (until 18:17:00)"
+  },
+  {
+    "line": 813,
+    "text": "2026-10-15 20:49:01 | WARNING  | scheduler.outcome_tracker:292 - Outcome history incomplete: signal=1: outcome history unavailable"
+  },
+  {
+    "line": 885,
+    "text": "2026-10-15 21:02:00 | WARNING  | scheduler.circuit_breaker:81 - Circuit breaker ACTIVATED: 4 consecutive losses. Scanning paused for 30 minutes (until 18:32:00)"
+  },
+  {
+    "line": 961,
+    "text": "2026-10-15 21:17:00 | WARNING  | scheduler.circuit_breaker:81 - Circuit breaker ACTIVATED: 3 consecutive losses. Scanning paused for 30 minutes (until 18:47:00)"
+  },
+  {
+    "line": 1357,
+    "text": "2026-10-15 22:17:00 | WARNING  | scheduler.circuit_breaker:81 - Circuit breaker ACTIVATED: 4 consecutive losses. Scanning paused for 30 minutes (until 19:47:00)"
+  },
+  {
+    "line": 1434,
+    "text": "2026-10-15 22:32:00 | WARNING  | scheduler.circuit_breaker:81 - Circuit breaker ACTIVATED: 5 consecutive losses. Scanning paused for 30 minutes (until 20:02:00)"
+  },
+  {
+    "line": 1508,
+    "text": "2026-10-15 22:47:00 | WARNING  | scheduler.circuit_breaker:81 - Circuit breaker ACTIVATED: 4 consecutive losses. Scanning paused for 30 minutes (until 20:17:00)"
+  },
+  {
+    "line": 1583,
+    "text": "2026-10-15 23:02:00 | WARNING  | scheduler.circuit_breaker:81 - Circuit breaker ACTIVATED: 4 consecutive losses. Scanning paused for 30 minutes (until 20:32:00)"
+  },
+  {
+    "line": 3088,
+    "text": "2026-10-16 02:12:02 | WARNING  | scheduler.outcome_tracker:292 - Outcome history incomplete: signal=3: outcome history unavailable"
+  },
+  {
+    "line": 3090,
+    "text": "2026-10-16 02:12:03 | WARNING  | scheduler.outcome_tracker:292 - Outcome history incomplete: signal=6: outcome history unavailable"
+  },
+  {
+    "line": 3618,
+    "text": "2026-10-16 03:16:04 | WARNING  | scheduler.outcome_tracker:292 - Outcome history incomplete: signal=6: outcome history unavailable"
+  },
+  {
+    "line": 4786,
+    "text": "2026-10-16 05:39:01 | WARNING  | scheduler.outcome_tracker:292 - Outcome history incomplete: signal=3: outcome history unavailable"
+  },
+  {
+    "line": 4788,
+    "text": "2026-10-16 05:39:03 | WARNING  | scheduler.outcome_tracker:292 - Outcome history incomplete: signal=12: outcome history unavailable"
+  },
+  {
+    "line": 4790,
+    "text": "2026-10-16 05:39:04 | WARNING  | scheduler.outcome_tracker:292 - Outcome history incomplete: signal=14: outcome history unavailable"
+  },
+  {
+    "line": 5049,
+    "text": "2026-10-16 16:17:00 | WARNING  | scheduler.circuit_breaker:81 - Circuit breaker ACTIVATED: 10 consecutive losses. Scanning paused for 30 minutes (until 13:47:00)"
+  },
+  {
+    "line": 5125,
+    "text": "2026-10-16 16:32:00 | WARNING  | scheduler.circuit_breaker:81 - Circuit breaker ACTIVATED: 10 consecutive losses. Scanning paused for 30 minutes (until 14:02:00)"
+  },
+  {
+    "line": 5202,
+    "text": "2026-10-16 16:47:00 | WARNING  | scheduler.circuit_breaker:81 - Circuit breaker ACTIVATED: 10 consecutive losses. Scanning paused for 30 minutes (until 14:17:00)"
+  },
+  {
+    "line": 5274,
+    "text": "2026-10-16 17:02:00 | WARNING  | scheduler.circuit_breaker:81 - Circuit breaker ACTIVATED: 10 consecutive losses. Scanning paused for 30 minutes (until 14:32:00)"
+  },
+  {
+    "line": 6167,
+    "text": "2026-10-16 18:32:00 | WARNING  | scheduler.circuit_breaker:81 - Circuit breaker ACTIVATED: 13 consecutive losses. Scanning paused for 30 minutes (until 16:02:00)"
+  },
+  {
+    "line": 6244,
+    "text": "2026-10-16 18:47:00 | WARNING  | scheduler.circuit_breaker:81 - Circuit breaker ACTIVATED: 13 consecutive losses. Scanning paused for 30 minutes (until 16:17:00)"
+  },
+  {
+    "line": 6320,
+    "text": "2026-10-16 19:02:00 | WARNING  | scheduler.circuit_breaker:81 - Circuit breaker ACTIVATED: 11 consecutive losses. Scanning paused for 30 minutes (until 16:32:00)"
+  },
+  {
+    "line": 6764,
+    "text": "2026-10-16 20:02:00 | WARNING  | scheduler.circuit_breaker:81 - Circuit breaker ACTIVATED: 3 consecutive losses. Scanning paused for 30 minutes (until 17:32:00)"
+  },
+  {
+    "line": 6861,
+    "text": "2026-10-16 20:17:00 | WARNING  | scheduler.circuit_breaker:81 - Circuit breaker ACTIVATED: 7 consecutive losses. Scanning paused for 30 minutes (until 17:47:00)"
+  },
+  {
+    "line": 6933,
+    "text": "2026-10-16 20:32:00 | WARNING  | scheduler.circuit_breaker:81 - Circuit breaker ACTIVATED: 7 consecutive losses. Scanning paused for 30 minutes (until 18:02:00)"
+  },
+  {
+    "line": 7008,
+    "text": "2026-10-16 20:47:00 | WARNING  | scheduler.circuit_breaker:81 - Circuit breaker ACTIVATED: 7 consecutive losses. Scanning paused for 30 minutes (until 18:17:00)"
+  },
+  {
+    "line": 7105,
+    "text": "2026-10-16 21:02:00 | WARNING  | scheduler.circuit_breaker:81 - Circuit breaker ACTIVATED: 5 consecutive losses. Scanning paused for 30 minutes (until 18:32:00)"
+  },
+  {
+    "line": 8096,
+    "text": "2026-10-16 22:46:01 | WARNING  | scheduler.outcome_tracker:292 - Outcome history incomplete: signal=6: outcome history unavailable"
+  },
+  {
+    "line": 8098,
+    "text": "2026-10-16 22:46:02 | WARNING  | scheduler.outcome_tracker:292 - Outcome history incomplete: signal=12: outcome history unavailable"
+  },
+  {
+    "line": 8462,
+    "text": "2026-10-16 23:23:07 | WARNING  | scheduler.outcome_tracker:292 - Outcome history incomplete: signal=12: outcome history unavailable"
+  },
+  {
+    "line": 10382,
+    "text": "2026-10-17 02:24:07 | WARNING  | scheduler.outcome_tracker:292 - Outcome history incomplete: signal=12: outcome history unavailable"
+  },
+  {
+    "line": 10527,
+    "text": "2026-10-17 02:40:02 | WARNING  | scheduler.outcome_tracker:292 - Outcome history incomplete: signal=6: outcome history unavailable"
+  },
+  {
+    "line": 10529,
+    "text": "2026-10-17 02:40:03 | WARNING  | scheduler.outcome_tracker:292 - Outcome history incomplete: signal=12: outcome history unavailable"
+  },
+  {
+    "line": 12440,
+    "text": "2026-10-17 05:56:02 | WARNING  | scheduler.outcome_tracker:292 - Outcome history incomplete: signal=6: outcome history unavailable"
+  },
+  {
+    "line": 12442,
+    "text": "2026-10-17 05:56:04 | WARNING  | scheduler.outcome_tracker:292 - Outcome history incomplete: signal=12: outcome history unavailable"
+  },
+  {
+    "line": 14021,
+    "text": "2026-10-17 08:26:05 | WARNING  | scheduler.outcome_tracker:292 - Outcome history incomplete: signal=6: outcome history unavailable"
+  },
+  {
+    "line": 15584,
+    "text": "2026-10-17 11:10:03 | WARNING  | scheduler.outcome_tracker:292 - Outcome history incomplete: signal=12: outcome history unavailable"
+  },
+  {
+    "line": 15873,
+    "text": "2026-10-17 11:42:03 | WARNING  | scheduler.outcome_tracker:292 - Outcome history incomplete: signal=6: outcome history unavailable"
+  },
+  {
+    "line": 18703,
+    "text": "2026-10-17 16:23:03 | WARNING  | scheduler.outcome_tracker:292 - Outcome history incomplete: signal=6: outcome history unavailable"
+  },
+  {
+    "line": 20416,
+    "text": "2026-10-17 19:02:00 | WARNING  | scheduler.circuit_breaker:81 - Circuit breaker ACTIVATED: 3 consecutive losses. Scanning paused for 30 minutes (until 16:32:00)"
+  },
+  {
+    "line": 20490,
+    "text": "2026-10-17 19:17:00 | WARNING  | scheduler.circuit_breaker:81 - Circuit breaker ACTIVATED: 3 consecutive losses. Scanning paused for 30 minutes (until 16:47:00)"
+  },
+  {
+    "line": 27328,
+    "text": "2026-10-19 19:09:01 | WARNING  | scheduler.outcome_tracker:292 - Outcome history incomplete: signal=68: outcome history unavailable"
+  },
+  {
+    "line": 27758,
+    "text": "2026-10-19 19:50:01 | WARNING  | scheduler.outcome_tracker:292 - Outcome history incomplete: signal=68: outcome history unavailable"
+  },
+  {
+    "line": 28764,
+    "text": "2026-10-19 21:38:03 | WARNING  | scheduler.outcome_tracker:292 - Outcome history incomplete: signal=68: outcome history unavailable"
+  },
+  {
+    "line": 28765,
+    "text": "2026-10-19 21:38:03 | WARNING  | scheduler.outcome_tracker:299 - Outcome 68: ticker-only evaluation (window failed 1x, expired=True)"
+  },
+  {
+    "line": 28769,
+    "text": "2026-10-19 21:38:05 | WARNING  | scheduler.outcome_tracker:292 - Outcome history incomplete: signal=73: outcome history unavailable"
+  },
+  {
+    "line": 28770,
+    "text": "2026-10-19 21:38:05 | WARNING  | scheduler.outcome_tracker:299 - Outcome 73: ticker-only evaluation (window failed 1x, expired=True)"
+  },
+  {
+    "line": 29346,
+    "text": "2026-10-19 22:34:02 | WARNING  | scheduler.outcome_tracker:292 - Outcome history incomplete: signal=75: outcome history unavailable"
+  },
+  {
+    "line": 29348,
+    "text": "2026-10-19 22:34:03 | WARNING  | scheduler.outcome_tracker:292 - Outcome history incomplete: signal=76: outcome history unavailable"
+  },
+  {
+    "line": 29350,
+    "text": "2026-10-19 22:34:05 | WARNING  | scheduler.outcome_tracker:292 - Outcome history incomplete: signal=82: outcome history unavailable"
+  },
+  {
+    "line": 31310,
+    "text": "2026-10-20 01:58:01 | WARNING  | scheduler.outcome_tracker:292 - Outcome history incomplete: signal=76: outcome history unavailable"
+  },
+  {
+    "line": 31885,
+    "text": "2026-10-20 02:54:02 | WARNING  | scheduler.outcome_tracker:292 - Outcome history incomplete: signal=82: outcome history unavailable"
+  },
+  {
+    "line": 31887,
+    "text": "2026-10-20 02:54:03 | WARNING  | scheduler.outcome_tracker:292 - Outcome history incomplete: signal=83: outcome history unavailable"
+  },
+  {
+    "line": 31889,
+    "text": "2026-10-20 02:54:05 | WARNING  | scheduler.outcome_tracker:292 - Outcome history incomplete: signal=84: outcome history unavailable"
+  },
+  {
+    "line": 33629,
+    "text": "2026-10-20 05:52:02 | WARNING  | scheduler.outcome_tracker:292 - Outcome history incomplete: signal=82: outcome history unavailable"
+  },
+  {
+    "line": 35553,
+    "text": "2026-10-20 09:05:01 | WARNING  | scheduler.outcome_tracker:292 - Outcome history incomplete: signal=82: outcome history unavailable"
+  },
+  {
+    "line": 36050,
+    "text": "2026-10-20 10:01:01 | WARNING  | scheduler.outcome_tracker:292 - Outcome history incomplete: signal=82: outcome history unavailable"
+  },
+  {
+    "line": 36052,
+    "text": "2026-10-20 10:01:03 | WARNING  | scheduler.outcome_tracker:292 - Outcome history incomplete: signal=84: outcome history unavailable"
+  },
+  {
+    "line": 36625,
+    "text": "2026-10-20 11:07:02 | WARNING  | scheduler.outcome_tracker:292 - Outcome history incomplete: signal=82: outcome history unavailable"
+  },
+  {
+    "line": 36627,
+    "text": "2026-10-20 11:07:03 | WARNING  | scheduler.outcome_tracker:292 - Outcome history incomplete: signal=83: outcome history unavailable"
+  },
+  {
+    "line": 36629,
+    "text": "2026-10-20 11:07:04 | WARNING  | scheduler.outcome_tracker:292 - Outcome history incomplete: signal=84: outcome history unavailable"
+  },
+  {
+    "line": 37275,
+    "text": "2026-10-20 12:13:04 | WARNING  | scheduler.outcome_tracker:292 - Outcome history incomplete: signal=82: outcome history unavailable"
+  },
+  {
+    "line": 37844,
+    "text": "2026-10-20 13:09:04 | WARNING  | scheduler.outcome_tracker:292 - Outcome history incomplete: signal=83: outcome history unavailable"
+  },
+  {
+    "line": 39421,
+    "text": "2026-10-20 15:57:01 | WARNING  | scheduler.outcome_tracker:292 - Outcome history incomplete: signal=82: outcome history unavailable"
+  },
+  {
+    "line": 39994,
+    "text": "2026-10-20 16:58:03 | WARNING  | scheduler.outcome_tracker:292 - Outcome history incomplete: signal=82: outcome history unavailable"
+  },
+  {
+    "line": 41687,
+    "text": "2026-10-20 19:41:01 | WARNING  | scheduler.outcome_tracker:292 - Outcome history incomplete: signal=82: outcome history unavailable"
+  },
+  {
+    "line": 41689,
+    "text": "2026-10-20 19:41:02 | WARNING  | scheduler.outcome_tracker:292 - Outcome history incomplete: signal=83: outcome history unavailable"
+  },
+  {
+    "line": 41691,
+    "text": "2026-10-20 19:41:04 | WARNING  | scheduler.outcome_tracker:292 - Outcome history incomplete: signal=84: outcome history unavailable"
+  },
+  {
+    "line": 44827,
+    "text": "2026-10-21 02:04:03 | WARNING  | scheduler.outcome_tracker:292 - Outcome history incomplete: signal=88: outcome history unavailable"
+  },
+  {
+    "line": 44829,
+    "text": "2026-10-21 02:04:05 | WARNING  | scheduler.outcome_tracker:292 - Outcome history incomplete: signal=89: outcome history unavailable"
+  },
+  {
+    "line": 45834,
+    "text": "2026-10-21 10:18:02 | WARNING  | scheduler.outcome_tracker:292 - Outcome history incomplete: signal=88: outcome history unavailable"
+  },
+  {
+    "line": 45836,
+    "text": "2026-10-21 10:18:03 | WARNING  | scheduler.outcome_tracker:292 - Outcome history incomplete: signal=89: outcome history unavailable"
+  },
+  {
+    "line": 45954,
+    "text": "2026-10-21 10:39:01 | WARNING  | scheduler.outcome_tracker:292 - Outcome history incomplete: signal=88: outcome history unavailable"
+  },
+  {
+    "line": 45956,
+    "text": "2026-10-21 10:39:04 | WARNING  | scheduler.outcome_tracker:292 - Outcome history incomplete: signal=90: outcome history unavailable"
+  },
+  {
+    "line": 46390,
+    "text": "2026-10-21 11:40:02 | WARNING  | scheduler.outcome_tracker:292 - Outcome history incomplete: signal=88: outcome history unavailable"
+  },
+  {
+    "line": 46392,
+    "text": "2026-10-21 11:40:03 | WARNING  | scheduler.outcome_tracker:292 - Outcome history incomplete: signal=89: outcome history unavailable"
+  },
+  {
+    "line": 47223,
+    "text": "2026-10-21 13:17:07 | WARNING  | scheduler.outcome_tracker:292 - Outcome history incomplete: signal=92: outcome history unavailable"
+  },
+  {
+    "line": 47661,
+    "text": "2026-10-21 14:18:01 | WARNING  | scheduler.outcome_tracker:292 - Outcome history incomplete: signal=88: outcome history unavailable"
+  },
+  {
+    "line": 47663,
+    "text": "2026-10-21 14:18:03 | WARNING  | scheduler.outcome_tracker:292 - Outcome history incomplete: signal=89: outcome history unavailable"
+  },
+  {
+    "line": 50976,
+    "text": "2026-10-21 21:46:02 | WARNING  | scheduler.outcome_tracker:292 - Outcome history incomplete: signal=88: outcome history unavailable"
+  },
+  {
+    "line": 50978,
+    "text": "2026-10-21 21:46:03 | WARNING  | scheduler.outcome_tracker:292 - Outcome history incomplete: signal=89: outcome history unavailable"
+  }
+]

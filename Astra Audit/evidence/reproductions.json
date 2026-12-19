@@ -1,0 +1,202 @@
+{
+  "bos_only_detected": {
+    "detected": true,
+    "direction": "buy",
+    "setup_type": "continuation",
+    "has_sweep": false,
+    "sweep_type": null,
+    "sweep_strength": 0.0,
+    "sweep_reclaim_candles": 0,
+    "has_displacement": false,
+    "displacement_body_pct": 0.0,
+    "displacement_atr_ratio": 0.0,
+    "has_mss": false,
+    "mss_score": 0.0,
+    "mss_causality": 0.0,
+    "sweep_to_mss_bars": 0,
+    "has_bos": true,
+    "bos_type": "bullish",
+    "bos_level": 99,
+    "has_ob": false,
+    "ob_type": null,
+    "ob_distance_pct": 0.0,
+    "ob_midpoint": 0.0,
+    "has_fvg": false,
+    "fvg_type": null,
+    "fvg_size_pct": 0.0,
+    "fvg_top": 0.0,
+    "fvg_bottom": 0.0,
+    "entry_armed": false,
+    "structure_trend": "bullish",
+    "components_found": [
+      "BOS"
+    ],
+    "rejection_reason": null,
+    "sweep_quality_score": 0.0,
+    "mss_quality_score": 0.0,
+    "bos_quality_score": 45.0,
+    "ob_quality_score": 0.0,
+    "fvg_quality_score": 0.0,
+    "sweep_quality": null,
+    "mss_quality_detail": null,
+    "bos_quality": {
+      "score": 45.0,
+      "confidence": 0.8,
+      "reasons": [
+        "BOS aligned with trend"
+      ],
+      "diagnostics": {
+        "bos_displacement_atr": 0.0,
+        "swing_count": 0.0,
+        "trend_strength": 1.0,
+        "trend_aligned": 1.0
+      }
+    },
+    "ob_quality": null,
+    "fvg_quality": null,
+    "overall_quality": 45.0,
+    "setup_confidence": 0.8
+  },
+  "wide_atr_stop": {
+    "should_trade": true,
+    "risk_pct": 0.48,
+    "rr_ratio": 3.0,
+    "sl_price": 90,
+    "tp_price": 130,
+    "rejection_reason": null,
+    "kelly_fraction": 0.1,
+    "volatility_adjustment": 1.0,
+    "probability_confidence": 0.5
+  },
+  "wide_structural_stop": {
+    "should_trade": true,
+    "risk_pct": 0.48,
+    "rr_ratio": 3.0,
+    "sl_price": 90,
+    "tp_price": 130,
+    "rejection_reason": null,
+    "kelly_fraction": 0.1,
+    "volatility_adjustment": 1.0,
+    "probability_confidence": 0.5
+  },
+  "micro_stop": {
+    "should_trade": true,
+    "risk_pct": 0.6,
+    "rr_ratio": 3.0,
+    "sl_price": 99.9,
+    "tp_price": 100.3,
+    "rejection_reason": null,
+    "kelly_fraction": 0.1,
+    "volatility_adjustment": 1.0,
+    "probability_confidence": 0.5
+  },
+  "bad_rr_control": {
+    "should_trade": false,
+    "risk_pct": 0.0,
+    "rr_ratio": 1.0,
+    "sl_price": 0.0,
+    "tp_price": 0.0,
+    "rejection_reason": "RR 1.00 < min 2",
+    "kelly_fraction": 0.0,
+    "volatility_adjustment": 1.0,
+    "probability_confidence": 0.0
+  },
+  "sweep_floor_exception": {
+    "invalidation": {
+      "level": 99.4,
+      "type": "sweep_extreme",
+      "reason": "sweep low — if price breaks here, liquidity was NOT swept",
+      "buffer_pct": 0,
+      "distance_pct": 0.5999999999999943
+    },
+    "sl_after_15pct_atr_buffer": 99.25,
+    "distance_pct": 0.75,
+    "configured_min_sl_pct": 1.0
+  },
+  "cost_blind_kelly": {
+    "p_tp": 0.45,
+    "gross_rr": 2,
+    "risk_decision": {
+      "should_trade": true,
+      "risk_pct": 0.6,
+      "rr_ratio": 2.0,
+      "sl_price": 99.5,
+      "tp_price": 101,
+      "rejection_reason": null,
+      "kelly_fraction": 0.0788,
+      "volatility_adjustment": 1.0,
+      "probability_confidence": 0.45
+    },
+    "cost_r_at_0_2pct_roundtrip": 0.4,
+    "full_position_expected_r_at_claimed_p": -0.050000000000000044,
+    "partial_tp_all_winners_reach_tp2_expected_r": -0.275
+  },
+  "bos_uses_new_extreme_not_broken_level": {
+    "old_high": 100,
+    "new_high": 101,
+    "possible_close_below_old_high": 99,
+    "bos_level": 101,
+    "bos_index": 4,
+    "accepts_close_input": false
+  },
+  "swing_confirmation_delay": {
+    "pivot_bar": 10,
+    "first_observable_bar": 15,
+    "delay_bars": 5
+  },
+  "partial_tp2_skipped": {
+    "chronological_events": [
+      "00:01 TP1",
+      "00:02 TP2"
+    ],
+    "polls": [
+      "00:05",
+      "00:10"
+    ],
+    "expected_status": "HIT_TP",
+    "observed_first_poll": {
+      "status": "OPEN",
+      "partial_at": "2026-10-15 00:05:00+00:00",
+      "checked_at": "2026-10-15 00:05:00+00:00"
+    },
+    "observed_second_poll_status": "OPEN",
+    "events_after_tp1_skipped": true
+  },
+  "partial_be_skipped": {
+    "chronological_events": [
+      "00:01 TP1",
+      "00:02 BE"
+    ],
+    "polls": [
+      "00:05",
+      "00:10"
+    ],
+    "expected_status": "HIT_BE",
+    "observed_first_poll": {
+      "status": "OPEN",
+      "partial_at": "2026-10-15 00:05:00+00:00",
+      "checked_at": "2026-10-15 00:05:00+00:00"
+    },
+    "observed_second_poll_status": "OPEN",
+    "events_after_tp1_skipped": true
+  },
+  "excursion_is_last_observation": {
+    "buy_entry": 100,
+    "observed_exit_bar_high": 98,
+    "observed_exit_bar_low": 95,
+    "mfe_mae": [
+      -2.0,
+      5.0
+    ]
+  },
+  "cache_freezes_partial_candles": {
+    "added": 2,
+    "time_now": "00:31",
+    "cached_00_00_close": 100.0,
+    "final_exchange_00_00_close": 110,
+    "newest_saved_candle_open": "00:30",
+    "newest_candle_not_closed_until": "00:45",
+    "existing_open_candle_was_not_refreshed": true,
+    "another_open_candle_was_stored": true
+  }
+}

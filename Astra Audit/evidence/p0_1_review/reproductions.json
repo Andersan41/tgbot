@@ -1,0 +1,111 @@
+{
+  "known_open_full_tp_overwritten_by_later_sl": {
+    "ohlc": [
+      111,
+      112,
+      94,
+      98
+    ],
+    "expected": [
+      "TP2"
+    ],
+    "observed": [
+      {
+        "kind": "SL",
+        "price": 95.0,
+        "effective_at": "2026-06-01 00:01:00+00:00",
+        "ambiguous": true,
+        "key": "SL:candle:20260601T000100:0"
+      }
+    ]
+  },
+  "known_open_tp2_overwritten_by_later_be": {
+    "expected": [
+      "TP2"
+    ],
+    "observed": [
+      {
+        "kind": "BE",
+        "price": 100.0,
+        "effective_at": "2026-06-01 00:01:00+00:00",
+        "ambiguous": true,
+        "key": "BE:candle:20260601T000100:0"
+      }
+    ]
+  },
+  "unsorted_window_accepted_cursor_regresses": {
+    "expected": "ValueError",
+    "observed_cursor": "2026-06-01 00:01:00+00:00",
+    "max_processed_bar_end": "2026-06-01 00:02:00+00:00"
+  },
+  "conflicting_duplicate_bar_accepted": {
+    "expected": "ValueError",
+    "observed": [
+      {
+        "kind": "PARTIAL",
+        "price": 105.0,
+        "effective_at": "2026-06-01 00:01:00+00:00",
+        "ambiguous": false,
+        "key": "PARTIAL:candle:20260601T000100:0"
+      },
+      {
+        "kind": "BE",
+        "price": 100.0,
+        "effective_at": "2026-06-01 00:01:00+00:00",
+        "ambiguous": false,
+        "key": "BE:candle:20260601T000100:1"
+      }
+    ]
+  },
+  "partial_share_above_one_accepted": {
+    "expected": "ValueError",
+    "partial_shares": [
+      1.5
+    ]
+  },
+  "future_ticker_accepted": {
+    "observed_at": "2026-06-01 00:10:00+00:00",
+    "events": [
+      {
+        "kind": "PARTIAL",
+        "price": 105.0,
+        "effective_at": "2026-06-01 00:20:00+00:00",
+        "ambiguous": false,
+        "key": "PARTIAL:ticker:20260601T002000:0"
+      }
+    ],
+    "expected": "reject future observation"
+  },
+  "different_concurrent_batches_both_commit": {
+    "expected_successes": 1,
+    "apply_results": [
+      true,
+      true
+    ],
+    "partial_event_count": 2,
+    "shares": [
+      0.5,
+      0.5
+    ]
+  },
+  "ttl_adapter_expires_before_rounded_boundary": {
+    "now": "2026-06-02 00:00:45+00:00",
+    "deadline": "2026-06-02 00:00:30+00:00",
+    "boundary": "2026-06-02 00:01:00+00:00",
+    "expected": "OPEN until boundary",
+    "observed_status": "EXPIRED",
+    "closed_effective_at": "2026-06-02 00:00:45",
+    "quality": "degraded,entry_fragment,ticker_event"
+  },
+  "production_creation_missing_cursor_and_nonatomic_fallback": {
+    "created_by": "save_signal_with_risk",
+    "initial_cursor": "None",
+    "checked_before": "2026-06-01 00:00:10",
+    "checked_after_failed_batch": "2026-06-01 00:05:10",
+    "persisted_cursor_after_failed_batch": "None",
+    "restart_cursor": "2026-06-01 00:06:00+00:00",
+    "legacy": true,
+    "expected_restart_cursor": "2026-06-01 00:01:00+00:00",
+    "expected_checked_unchanged": true
+  }
+}

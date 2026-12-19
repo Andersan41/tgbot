@@ -1,0 +1,18 @@
+........................................................................ [ 55%]
+.........................................................                [100%]
+============================== warnings summary ===============================
+C:\Users\Scanters\AppData\Local\Programs\Python\Python312\Lib\site-packages\pytz\tzinfo.py:27
+  C:\Users\Scanters\AppData\Local\Programs\Python\Python312\Lib\site-packages\pytz\tzinfo.py:27: DeprecationWarning: datetime.datetime.utcfromtimestamp() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.fromtimestamp(timestamp, datetime.UTC).
+    _epoch = datetime.utcfromtimestamp(0)
+
+C:\Users\Scanters\AppData\Local\Programs\Python\Python312\Lib\site-packages\_pytest\config\__init__.py:1474
+  C:\Users\Scanters\AppData\Local\Programs\Python\Python312\Lib\site-packages\_pytest\config\__init__.py:1474: PytestConfigWarning: Unknown config option: asyncio_mode
+  
+    self._warn_or_fail_if_strict(f"Unknown config option: {key}\n")
+
+C:\Users\Scanters\AppData\Local\Programs\Python\Python312\Lib\site-packages\pandas_ta\__init__.py:37
+  C:\Users\Scanters\AppData\Local\Programs\Python\Python312\Lib\site-packages\pandas_ta\__init__.py:37: Pandas4Warning: The 'mode.copy_on_write' option is deprecated. Copy-on-Write can no longer be disabled (it is always enabled with pandas >= 3.0), and setting the option has no impact. This option will be removed in pandas 4.0.
+    from pandas_ta.core import AnalysisIndicators
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+129 passed, 10 deselected, 3 warnings in 4.75s

@@ -1,0 +1,58 @@
+{
+  "review_date_local": "2026-12-01 Europe/Minsk",
+  "base_head": "18027470ff1d16e98c80b6e509624150521d8141",
+  "worktree": "C:\\Users\\Scanters\\.local\\share\\opencode\\worktree\\474e51\\codex\\p0-1-outcome-events",
+  "source_baseline": {
+    "root": {
+      "digest": "3c219329d1d870728d64f94cde1e16feb35b80ff41ae14f7b7a42233ebaa23c7",
+      "files": 288
+    },
+    "worktree": {
+      "digest": "40e22fd114fc1a5ddebc18b7005d8665d618f87c9b2931527333dc7ebb7871fa",
+      "files": 332
+    },
+    "changed_reviewed_paths_vs_head": [
+      "plan/01-architecture.md",
+      "plan/07-scheduler.md",
+      "plan/11-pipeline.md",
+      "scheduler/outcome_tracker.py",
+      "scheduler/outcome_window.py",
+      "storage/database.py"
+    ]
+  },
+  "source_final": {
+    "root": {
+      "digest": "3c219329d1d870728d64f94cde1e16feb35b80ff41ae14f7b7a42233ebaa23c7",
+      "files": 288
+    },
+    "worktree": {
+      "digest": "40e22fd114fc1a5ddebc18b7005d8665d618f87c9b2931527333dc7ebb7871fa",
+      "files": 332
+    }
+  },
+  "root_unchanged": true,
+  "worktree_unchanged": true,
+  "local_links_checked": 14,
+  "link_errors": [],
+  "independent_probe_groups": 9,
+  "existing_targeted_tests": {
+    "result": "43 passed",
+    "seconds": 36.28,
+    "harness": "Socket-free polling event loop. Real SQLAlchemy/aiosqlite/SQLite; exchange and notifications mocked."
+  },
+  "normal_windows_event_loop": "Timed out creating loopback self-pipe in socket.accept; not used for successful isolated execution.",
+  "full_suite_and_baseline_failures": "Not independently rerun in this review.",
+  "acceptance": "changes_required",
+  "findings": {
+    "P1": [
+      "R1",
+      "R2",
+      "R3"
+    ],
+    "P2": [
+      "R4",
+      "R5"
+    ]
+  },
+  "writes": "Only new review artifacts under Astra Audit; no worktree implementation edits."
+}

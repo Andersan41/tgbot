@@ -1,0 +1,124 @@
+{
+  "passed": 10,
+  "total": 10,
+  "checks": [
+    {
+      "name": "R2_known_open_full_tp",
+      "passed": true,
+      "details": [
+        {
+          "kind": "TP2",
+          "price": 110.0,
+          "effective_at": "2026-06-01 00:00:00+00:00",
+          "ambiguous": false,
+          "key": "TP2:candle:20260601T000000:0"
+        }
+      ]
+    },
+    {
+      "name": "R2_known_open_after_partial_tp2",
+      "passed": true,
+      "details": [
+        {
+          "kind": "TP2",
+          "price": 110.0,
+          "effective_at": "2026-06-01 00:00:00+00:00",
+          "ambiguous": false,
+          "key": "TP2:candle:20260601T000000:0"
+        }
+      ]
+    },
+    {
+      "name": "R5_unsorted_window",
+      "passed": true,
+      "details": {
+        "exception": "ValueError",
+        "message": "candle observations must be strictly ordered by minute (got 2026-06-01 00:00:00+00:00 after 2026-06-01 00:01:00+00:00)"
+      }
+    },
+    {
+      "name": "R5_conflicting_duplicate",
+      "passed": true,
+      "details": {
+        "exception": "ValueError",
+        "message": "candle observations must be strictly ordered by minute (got 2026-06-01 00:00:00+00:00 after 2026-06-01 00:00:00+00:00)"
+      }
+    },
+    {
+      "name": "R5_partial_share_150_percent",
+      "passed": true,
+      "details": {
+        "exception": "ValueError",
+        "message": "invalid partial_share: 1.5"
+      }
+    },
+    {
+      "name": "R5_future_ticker",
+      "passed": true,
+      "details": {
+        "exception": "ValueError",
+        "message": "ticker observation in the future: 2026-06-01 00:20:00+00:00 > 2026-06-01 00:10:00+00:00"
+      }
+    },
+    {
+      "name": "R3_ticker_partial_can_return_to_entry_minute",
+      "passed": true,
+      "details": {
+        "events": [
+          {
+            "kind": "PARTIAL",
+            "price": 105.0,
+            "effective_at": "2026-06-01 00:00:20+00:00",
+            "ambiguous": false,
+            "key": "PARTIAL:ticker:20260601T000020:0"
+          }
+        ],
+        "cursor": "2026-06-01 00:00:00+00:00",
+        "resume_from": "2026-06-01 00:01:00+00:00"
+      }
+    },
+    {
+      "name": "R3_two_distinct_concurrent_partial_batches",
+      "passed": true,
+      "details": {
+        "expected_successes": 1,
+        "apply_results": [
+          true,
+          false
+        ],
+        "partial_event_count": 1,
+        "shares": [
+          0.5
+        ]
+      }
+    },
+    {
+      "name": "R4_no_expiry_before_rounded_boundary",
+      "passed": true,
+      "details": {
+        "now": "2026-06-02 00:00:45+00:00",
+        "deadline": "2026-06-02 00:00:30+00:00",
+        "boundary": "2026-06-02 00:01:00+00:00",
+        "expected": "OPEN until boundary",
+        "observed_status": "OPEN",
+        "closed_effective_at": "None",
+        "quality": "entry_fragment"
+      }
+    },
+    {
+      "name": "R1_production_creation_and_failed_batch",
+      "passed": true,
+      "details": {
+        "created_by": "save_signal_with_risk",
+        "initial_cursor": "2026-06-01 00:01:00",
+        "checked_before": "2026-06-01 00:00:10",
+        "checked_after_failed_batch": "2026-06-01 00:00:10",
+        "persisted_cursor_after_failed_batch": "2026-06-01 00:01:00",
+        "restart_cursor": "2026-06-01 00:01:00+00:00",
+        "legacy": false,
+        "expected_restart_cursor": "2026-06-01 00:01:00+00:00",
+        "expected_checked_unchanged": true
+      }
+    }
+  ]
+}

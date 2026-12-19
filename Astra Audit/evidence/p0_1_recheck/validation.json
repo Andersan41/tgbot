@@ -1,0 +1,65 @@
+{
+  "date": "2026-12-01",
+  "timezone": "Europe/Minsk",
+  "head": "18027470ff1d16e98c80b6e509624150521d8141",
+  "worktree": "C:\\Users\\Scanters\\.local\\share\\opencode\\worktree\\474e51\\codex\\p0-1-outcome-events",
+  "before": {
+    "root": {
+      "digest": "3c219329d1d870728d64f94cde1e16feb35b80ff41ae14f7b7a42233ebaa23c7",
+      "files": 288
+    },
+    "worktree": {
+      "digest": "c3b74cb6631d5d8ed8bc245fdfc9a7befb23d91e149c0315d06d516726494693",
+      "files": 333
+    },
+    "files": {
+      "execution/exits.py": "835f9918d8c4a35eb463b0508f24280f9b085b0cac703db00e929a93282b390a",
+      "scheduler/outcome_tracker.py": "df89a2412b6df07da3d0fd010e9721e2b032a1cfc37a5f3e0217f5ead52478e5",
+      "scheduler/outcome_window.py": "5a909d3fc04fb3155b2f0cdf1e9086db34e06c09ee22825232c7b0ee7faae48f",
+      "storage/database.py": "57c25cf4f79acc80c5c9989aeb223265dfe1c03bf6db11a7de132e2cb4a4d960",
+      "tests/test_outcome_events.py": "e9cc95c2220ec097f57db1118c7aea2db01732f412e5f158505481c7d61a1bbe",
+      "tests/test_outcome_events_review.py": "776fb85ead394c84b7afe85917badac9db37b29112ef2fae63b92ec12e292e72"
+    }
+  },
+  "after": {
+    "root": {
+      "digest": "3c219329d1d870728d64f94cde1e16feb35b80ff41ae14f7b7a42233ebaa23c7",
+      "files": 288
+    },
+    "worktree": {
+      "digest": "c3b74cb6631d5d8ed8bc245fdfc9a7befb23d91e149c0315d06d516726494693",
+      "files": 333
+    },
+    "files": {
+      "execution/exits.py": "835f9918d8c4a35eb463b0508f24280f9b085b0cac703db00e929a93282b390a",
+      "scheduler/outcome_tracker.py": "df89a2412b6df07da3d0fd010e9721e2b032a1cfc37a5f3e0217f5ead52478e5",
+      "scheduler/outcome_window.py": "5a909d3fc04fb3155b2f0cdf1e9086db34e06c09ee22825232c7b0ee7faae48f",
+      "storage/database.py": "57c25cf4f79acc80c5c9989aeb223265dfe1c03bf6db11a7de132e2cb4a4d960",
+      "tests/test_outcome_events.py": "e9cc95c2220ec097f57db1118c7aea2db01732f412e5f158505481c7d61a1bbe",
+      "tests/test_outcome_events_review.py": "776fb85ead394c84b7afe85917badac9db37b29112ef2fae63b92ec12e292e72"
+    }
+  },
+  "root_unchanged": true,
+  "implementation_unchanged": true,
+  "individual_source_hashes_unchanged": true,
+  "pytest": {
+    "review_regressions": 32,
+    "accepted_outcome_events": 43,
+    "existing_tracker_database": 33,
+    "total_passed": 108
+  },
+  "independent_probes": {
+    "original_and_legitimate_cursor": 10,
+    "passed": 10,
+    "remaining_issue": "R3 stale adapter snapshot accepted with unchanged cursor",
+    "reproduced_at": [
+      "database_method",
+      "real_tracker"
+    ]
+  },
+  "network": "mocked exchange and notifications; socket-free event loop",
+  "database": "isolated SQLite under audit evidence runtime",
+  "acceptance": "R1/R2/R4/R5 accepted; original R3 PARTIAL race fixed; residual R3 P2 requires correction",
+  "old_review_artifacts": "preserved",
+  "production_mutations": false
+}
