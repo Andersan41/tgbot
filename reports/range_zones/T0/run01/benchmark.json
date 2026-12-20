@@ -1,0 +1,72 @@
+{
+  "fixed": {
+    "cpu": {
+      "logical_cores": 12,
+      "processor": "Intel64 Family 6 Model 85 Stepping 4, GenuineIntel"
+    },
+    "file_sha256": "c87f66687858b7ee5bb1b5e9ae94b2755b9840fe08d2939aaba79fc460ed74a4",
+    "interval": {
+      "end_utc": "2026-12-17T13:30:00+00:00",
+      "start_utc": "2023-08-27T03:00:00+00:00"
+    },
+    "manifest_sha256": "15c58d2a11fc84db968d5f0f041f91c32179184f5650b10c5b2b0b15a36da012",
+    "profile_hash": "2d405fecc8ccd787541b9156a34c2143f9b0f0ecc6a2de6e9d9153d5a0e9b40e",
+    "rows": 116010,
+    "tick_estimated": true,
+    "tick_size": "0.1",
+    "versions": {
+      "matplotlib": "3.9.2",
+      "numpy": "2.2.6",
+      "pandas": "3.0.3",
+      "pyarrow": "24.0.0",
+      "python": "3.12.9"
+    },
+    "warmup": {
+      "bars": 916,
+      "composition": "W1 bucket 672 + H4 ATR(14) x 16 + volume SMA(20)",
+      "end_utc": "2023-08-27T03:00:00+00:00",
+      "start_utc": "2023-08-17T14:00:00+00:00"
+    }
+  },
+  "memory": {
+    "peak_bytes_warmup": 223765115
+  },
+  "notes": [
+    "один прогрев, затем repeat одинаковых проходов; медиана",
+    "полная история на каждом Т не пересканируется: замер на фиксированном окне манифеста",
+    "пик памяти измерен tracemalloc на прогреве (трассировка замедляет прогрев; в медиану проходов не входит)",
+    "ускорение не заявляется: speedup_claim=null",
+    "доходность/netR не вычисляются"
+  ],
+  "parity": {
+    "cases": 12,
+    "float64_implemented": true,
+    "match": true,
+    "mismatches": [],
+    "note": "при расхождении эталон остаётся Decimal-ветвью; ускорение не утверждается без замера",
+    "primitive_checks": 8,
+    "reference": "decimal"
+  },
+  "passes": {
+    "candles_per_sec_compute": 6888.4,
+    "candles_per_sec_read": 7059833.0,
+    "compute_ms": [
+      16691.791,
+      16841.26,
+      17197.492
+    ],
+    "median_compute_ms": 16841.26,
+    "median_read_ms": 16.432,
+    "median_total_ms": 16857.693,
+    "read_ms": [
+      17.961,
+      15.269,
+      16.432
+    ],
+    "repeat": 3,
+    "warmup_ms": 86141.741
+  },
+  "schema_version": 1,
+  "speedup_claim": null,
+  "symbol": "BTC/USDT"
+}

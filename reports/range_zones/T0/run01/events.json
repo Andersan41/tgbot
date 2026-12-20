@@ -1,0 +1,589 @@
+{
+  "charts": [
+    {
+      "event_id": "e34db291e45ed0f5acc473e526ad1981cdace5915dba5c2f1043cb0dfcb868ad",
+      "file": "BTC_USDT_plain_dr_e34db291.png",
+      "idx": 6452,
+      "kind": "plain_dr",
+      "note": "обе стороны диапазона протестированы",
+      "render": {
+        "file": "BTC_USDT_plain_dr_e34db291.png",
+        "partial_days": 2,
+        "window_end": "2023-10-26T22:00:00+00:00",
+        "window_start": "2023-10-20T16:00:00+00:00",
+        "zones": [
+          "FVG SHORT 3bae22 tests=1 fill=100% BROKEN",
+          "FVG LONG d8992a tests=2 fill=57% ACTIVE",
+          "OB LONG e367a8 tests=3 fill=25% ACTIVE",
+          "FVG SHORT 25ecdd tests=1 fill=100% BROKEN",
+          "FVG SHORT 83b84a tests=2 fill=100% BROKEN",
+          "FVG SHORT 0d6a0f tests=0 fill=0% BROKEN"
+        ]
+      },
+      "side": "LONG",
+      "symbol": "BTC/USDT",
+      "synthetic": false,
+      "ts": "2023-10-23T19:00:00+00:00",
+      "window": [
+        6152,
+        6752
+      ]
+    },
+    {
+      "event_id": "058ad2e315225231edb70430a8fdf3cd5d8cbf1f1fc7d8ebc19053d49c5013be",
+      "file": "BTC_USDT_stretch_or_break_058ad2e3.png",
+      "idx": 1166,
+      "kind": "stretch_or_break",
+      "note": "растяжение: версия 2",
+      "render": {
+        "file": "BTC_USDT_stretch_or_break_058ad2e3.png",
+        "partial_days": 2,
+        "window_end": "2023-09-01T20:30:00+00:00",
+        "window_start": "2023-08-26T14:30:00+00:00",
+        "zones": [
+          "FVG SHORT b6be7f tests=2 fill=100% BROKEN",
+          "FVG SHORT b98162 tests=10 fill=100% ACTIVE",
+          "FVG SHORT 3a0ac6 tests=9 fill=64% ACTIVE",
+          "FVG SHORT 6e0a52 tests=11 fill=100% ACTIVE",
+          "FVG SHORT 666870 tests=10 fill=85% ACTIVE",
+          "FVG SHORT 2dc416 tests=8 fill=100% ACTIVE"
+        ]
+      },
+      "side": "LONG",
+      "symbol": "BTC/USDT",
+      "synthetic": false,
+      "ts": "2023-08-29T17:30:00+00:00",
+      "window": [
+        866,
+        1466
+      ]
+    },
+    {
+      "event_id": "cac4e1f68cc5b08653fefc46206a5ea42d97a4edead7b8fba14e919fbdc2a2d1",
+      "file": "BTC_USDT_coinciding_zones_cac4e1f6.png",
+      "idx": 1830,
+      "kind": "coinciding_zones",
+      "note": "OB и FVG пересекаются: 168aa33e+85a93cdc",
+      "render": {
+        "file": "BTC_USDT_coinciding_zones_cac4e1f6.png",
+        "partial_days": 2,
+        "window_end": "2023-09-08T18:30:00+00:00",
+        "window_start": "2023-09-02T12:30:00+00:00",
+        "zones": [
+          "FVG SHORT bf2d7b tests=2 fill=100% BROKEN",
+          "FVG SHORT 93501b tests=106 fill=100% BROKEN",
+          "OB LONG 168aa3 tests=83 fill=100% BROKEN",
+          "FVG SHORT 629798 tests=78 fill=100% ACTIVE",
+          "FVG SHORT 082194 tests=83 fill=100% BROKEN",
+          "FVG SHORT d66fb4 tests=42 fill=100% BROKEN"
+        ]
+      },
+      "side": "LONG",
+      "symbol": "BTC/USDT",
+      "synthetic": false,
+      "ts": "2023-09-05T15:30:00+00:00",
+      "window": [
+        1530,
+        2130
+      ]
+    },
+    {
+      "event_id": "91d5bb98065022d87b1266d95dc984720d5b9b4d2359e43cccf72121fa03eb5d",
+      "file": "BTC_USDT_deviation_reclaim_91d5bb98.png",
+      "idx": 4416,
+      "kind": "deviation_reclaim",
+      "note": "закрытие вернулось внутрь через 1 бар(ов) после выхода за верхнюю границу",
+      "render": {
+        "file": "BTC_USDT_deviation_reclaim_91d5bb98.png",
+        "partial_days": 2,
+        "window_end": "2023-10-05T17:00:00+00:00",
+        "window_start": "2023-09-29T11:00:00+00:00",
+        "zones": [
+          "OB LONG 351412 tests=9 fill=100% BROKEN",
+          "FVG SHORT d0b2eb tests=5 fill=100% ACTIVE",
+          "FVG SHORT e81b5f tests=7 fill=76% ACTIVE",
+          "FVG SHORT 1a669d tests=6 fill=64% ACTIVE",
+          "FVG SHORT 2ff953 tests=5 fill=42% ACTIVE",
+          "FVG SHORT 2a98c8 tests=4 fill=100% BROKEN"
+        ]
+      },
+      "side": "SHORT",
+      "symbol": "BTC/USDT",
+      "synthetic": false,
+      "ts": "2023-10-02T14:00:00+00:00",
+      "window": [
+        4116,
+        4716
+      ]
+    },
+    {
+      "event_id": "206a7a260722097a1f95d45c88e2912b0c304aefe352aa4f267cb4b0b1202c36",
+      "file": "BTC_USDT_break_retest_206a7a26.png",
+      "idx": 2440,
+      "kind": "break_retest",
+      "note": "обратный тест FVG SHORT после пробоя (реакция на баре 2441)",
+      "render": {
+        "file": "BTC_USDT_break_retest_206a7a26.png",
+        "partial_days": 2,
+        "window_end": "2023-09-15T03:00:00+00:00",
+        "window_start": "2023-09-08T21:00:00+00:00",
+        "zones": [
+          "FVG SHORT f5a5d2 tests=2 fill=100% BROKEN",
+          "FVG SHORT 0394e3 tests=2 fill=100% BROKEN",
+          "FVG SHORT 9da686 tests=2 fill=100% BROKEN",
+          "FVG SHORT d1718a tests=9 fill=100% BROKEN",
+          "FVG SHORT a4f712 tests=10 fill=100% BROKEN",
+          "FVG SHORT aa859c tests=4 fill=100% BROKEN"
+        ]
+      },
+      "side": "LONG",
+      "symbol": "BTC/USDT",
+      "synthetic": false,
+      "ts": "2023-09-12T00:00:00+00:00",
+      "window": [
+        2140,
+        2740
+      ]
+    },
+    {
+      "event_id": "ad63571cc8e6fd6a738c3cf2acaa6fe27b4521a955c0f9e466f880c819fc8d15",
+      "file": "ETH_USDT_plain_dr_ad63571c.png",
+      "idx": 6534,
+      "kind": "plain_dr",
+      "note": "обе стороны диапазона протестированы",
+      "render": {
+        "file": "ETH_USDT_plain_dr_ad63571c.png",
+        "partial_days": 2,
+        "window_end": "2023-10-27T18:30:00+00:00",
+        "window_start": "2023-10-21T12:30:00+00:00",
+        "zones": [
+          "FVG SHORT eef71e tests=81 fill=88% ACTIVE",
+          "FVG SHORT 1605d6 tests=119 fill=84% ACTIVE",
+          "OB SHORT 375ccf tests=82 fill=90% ACTIVE",
+          "FVG SHORT 4dfdec tests=119 fill=93% ACTIVE",
+          "FVG SHORT b5f72e tests=104 fill=100% BROKEN",
+          "FVG SHORT ffc6f3 tests=2 fill=100% BROKEN"
+        ]
+      },
+      "side": "SHORT",
+      "symbol": "ETH/USDT",
+      "synthetic": false,
+      "ts": "2023-10-24T15:30:00+00:00",
+      "window": [
+        6234,
+        6834
+      ]
+    },
+    {
+      "event_id": "c185e2a8aaf83415a4e2b1a114469b22b01f1bfac946fbbb2e492a952bd5673d",
+      "file": "ETH_USDT_stretch_or_break_c185e2a8.png",
+      "idx": 1163,
+      "kind": "stretch_or_break",
+      "note": "растяжение: версия 2",
+      "render": {
+        "file": "ETH_USDT_stretch_or_break_c185e2a8.png",
+        "partial_days": 2,
+        "window_end": "2023-09-01T19:45:00+00:00",
+        "window_start": "2023-08-26T13:45:00+00:00",
+        "zones": [
+          "FVG SHORT 8cc29b tests=1 fill=100% BROKEN",
+          "FVG SHORT a6c2c2 tests=4 fill=100% BROKEN",
+          "FVG SHORT 9f0f3f tests=31 fill=86% ACTIVE",
+          "FVG SHORT 940a6b tests=26 fill=100% BROKEN",
+          "FVG SHORT b3ba94 tests=2 fill=100% BROKEN",
+          "FVG SHORT 31e361 tests=14 fill=100% BROKEN"
+        ]
+      },
+      "side": "LONG",
+      "symbol": "ETH/USDT",
+      "synthetic": false,
+      "ts": "2023-08-29T16:45:00+00:00",
+      "window": [
+        863,
+        1463
+      ]
+    },
+    {
+      "event_id": "7b769935553a88f9a41a922cb42e4cb65c235d335de76f9ea43d21dbabb54670",
+      "file": "ETH_USDT_coinciding_zones_7b769935.png",
+      "idx": 1803,
+      "kind": "coinciding_zones",
+      "note": "OB и FVG пересекаются: e25bcc93+b633230b",
+      "render": {
+        "file": "ETH_USDT_coinciding_zones_7b769935.png",
+        "partial_days": 2,
+        "window_end": "2023-09-08T11:45:00+00:00",
+        "window_start": "2023-09-02T05:45:00+00:00",
+        "zones": [
+          "FVG SHORT 7fc8ff tests=6 fill=100% BROKEN",
+          "FVG SHORT d576ba tests=5 fill=100% BROKEN",
+          "FVG SHORT 0bcf62 tests=4 fill=100% BROKEN",
+          "OB LONG e25bcc tests=5 fill=100% ACTIVE",
+          "FVG LONG 1e13c3 tests=3 fill=100% BROKEN",
+          "FVG SHORT 671ac7 tests=1 fill=100% BROKEN"
+        ]
+      },
+      "side": "LONG",
+      "symbol": "ETH/USDT",
+      "synthetic": false,
+      "ts": "2023-09-05T08:45:00+00:00",
+      "window": [
+        1503,
+        2103
+      ]
+    },
+    {
+      "event_id": "a19b950dc62ce869813061f2a3e91653b4ef29eb76ac5e8f81440faf129e75e5",
+      "file": "ETH_USDT_deviation_reclaim_a19b950d.png",
+      "idx": 7695,
+      "kind": "deviation_reclaim",
+      "note": "закрытие вернулось внутрь через 1 бар(ов) после выхода за верхнюю границу",
+      "render": {
+        "file": "ETH_USDT_deviation_reclaim_a19b950d.png",
+        "partial_days": 2,
+        "window_end": "2023-11-08T20:45:00+00:00",
+        "window_start": "2023-11-02T14:45:00+00:00",
+        "zones": [
+          "FVG LONG 300b79 tests=6 fill=100% BROKEN",
+          "FVG SHORT fd23da tests=74 fill=100% BROKEN",
+          "FVG LONG 2cc4a7 tests=3 fill=100% BROKEN",
+          "FVG SHORT 4318f3 tests=53 fill=100% ACTIVE",
+          "FVG SHORT 2f1a5d tests=63 fill=100% ACTIVE",
+          "FVG SHORT 6adb4f tests=64 fill=100% BROKEN"
+        ]
+      },
+      "side": "SHORT",
+      "symbol": "ETH/USDT",
+      "synthetic": false,
+      "ts": "2023-11-05T17:45:00+00:00",
+      "window": [
+        7395,
+        7995
+      ]
+    },
+    {
+      "event_id": "26c5a93b5ec1753f4ab4b60eec04356f67d56bc85b07a398695f0cdf47beafbd",
+      "file": "ETH_USDT_break_retest_26c5a93b.png",
+      "idx": 2434,
+      "kind": "break_retest",
+      "note": "обратный тест FVG SHORT после пробоя (реакция на баре 2435)",
+      "render": {
+        "file": "ETH_USDT_break_retest_26c5a93b.png",
+        "partial_days": 2,
+        "window_end": "2023-09-15T01:30:00+00:00",
+        "window_start": "2023-09-08T19:30:00+00:00",
+        "zones": [
+          "FVG SHORT 02b456 tests=2 fill=100% BROKEN",
+          "FVG LONG c7e0ba tests=2 fill=100% ACTIVE",
+          "FVG SHORT aa1f1f tests=2 fill=100% BROKEN",
+          "FVG SHORT de6fd0 tests=3 fill=100% BROKEN",
+          "FVG SHORT c185ab tests=1 fill=100% BROKEN",
+          "FVG SHORT 07d657 tests=2 fill=100% BROKEN"
+        ]
+      },
+      "side": "LONG",
+      "symbol": "ETH/USDT",
+      "synthetic": false,
+      "ts": "2023-09-11T22:30:00+00:00",
+      "window": [
+        2134,
+        2734
+      ]
+    },
+    {
+      "event_id": "c7e8f37c64f1eb29d0e27dec8f4f00e7457363dab003c5070adbd9de49187c71",
+      "file": "SOL_USDT_plain_dr_c7e8f37c.png",
+      "idx": 4050,
+      "kind": "plain_dr",
+      "note": "обе стороны диапазона протестированы",
+      "render": {
+        "file": "SOL_USDT_plain_dr_c7e8f37c.png",
+        "partial_days": 2,
+        "window_end": "2023-10-01T21:30:00+00:00",
+        "window_start": "2023-09-25T15:30:00+00:00",
+        "zones": [
+          "FVG LONG 57d095 tests=5 fill=100% BROKEN",
+          "FVG SHORT 36e514 tests=10 fill=100% BROKEN",
+          "FVG SHORT 033edd tests=15 fill=100% BROKEN",
+          "FVG SHORT bcff7f tests=7 fill=100% BROKEN",
+          "FVG SHORT 80ccac tests=1 fill=100% BROKEN",
+          "FVG LONG f434de tests=2 fill=93% ACTIVE"
+        ]
+      },
+      "side": "SHORT",
+      "symbol": "SOL/USDT",
+      "synthetic": false,
+      "ts": "2023-09-28T18:30:00+00:00",
+      "window": [
+        3750,
+        4350
+      ]
+    },
+    {
+      "event_id": "b620cb774cf4c14ab8b493c1ea11c7ecd2157d120b890df962798ec26e7bbb58",
+      "file": "SOL_USDT_stretch_or_break_b620cb77.png",
+      "idx": 1452,
+      "kind": "stretch_or_break",
+      "note": "закрытие за границей дольше 2 баров — слом",
+      "render": {
+        "file": "SOL_USDT_stretch_or_break_b620cb77.png",
+        "partial_days": 2,
+        "window_end": "2023-09-04T20:00:00+00:00",
+        "window_start": "2023-08-29T14:00:00+00:00",
+        "zones": [
+          "FVG SHORT 762e71 tests=26 fill=100% BROKEN",
+          "FVG SHORT aa3cc0 tests=44 fill=100% BROKEN",
+          "FVG SHORT 4c5a18 tests=33 fill=100% BROKEN",
+          "OB SHORT a30897 tests=40 fill=100% BROKEN",
+          "FVG SHORT c872bb tests=38 fill=100% BROKEN",
+          "FVG SHORT be03d5 tests=24 fill=100% BROKEN"
+        ]
+      },
+      "side": "SHORT",
+      "symbol": "SOL/USDT",
+      "synthetic": false,
+      "ts": "2023-09-01T17:00:00+00:00",
+      "window": [
+        1152,
+        1752
+      ]
+    },
+    {
+      "event_id": "367b0d3855247c430aae18467c12d1dc20ad6e9056f57f3ca6436b8fe8022c8c",
+      "file": "SOL_USDT_coinciding_zones_367b0d38.png",
+      "idx": 2088,
+      "kind": "coinciding_zones",
+      "note": "OB и FVG пересекаются: cc6b16c4+a6fb941a",
+      "render": {
+        "file": "SOL_USDT_coinciding_zones_367b0d38.png",
+        "partial_days": 2,
+        "window_end": "2023-09-11T11:00:00+00:00",
+        "window_start": "2023-09-05T05:00:00+00:00",
+        "zones": [
+          "FVG SHORT f522f3 tests=1 fill=82% ACTIVE",
+          "FVG SHORT 66d805 tests=3 fill=35% ACTIVE",
+          "FVG SHORT 842e5b tests=6 fill=50% ACTIVE",
+          "OB SHORT cc6b16 tests=3 fill=36% ACTIVE",
+          "FVG SHORT 934bb3 tests=1 fill=10% ACTIVE",
+          "FVG SHORT fcbbd9 tests=4 fill=25% ACTIVE"
+        ]
+      },
+      "side": "SHORT",
+      "symbol": "SOL/USDT",
+      "synthetic": false,
+      "ts": "2023-09-08T08:00:00+00:00",
+      "window": [
+        1788,
+        2388
+      ]
+    },
+    {
+      "event_id": "bdc040580d3168aa562bbf0a866ce3bf13d9a78973fea87323173dd598038ca6",
+      "file": "SOL_USDT_deviation_reclaim_bdc04058.png",
+      "idx": 3079,
+      "kind": "deviation_reclaim",
+      "note": "закрытие вернулось внутрь через 1 бар(ов) после выхода за верхнюю границу",
+      "render": {
+        "file": "SOL_USDT_deviation_reclaim_bdc04058.png",
+        "partial_days": 2,
+        "window_end": "2023-09-21T18:45:00+00:00",
+        "window_start": "2023-09-15T12:45:00+00:00",
+        "zones": [
+          "FVG SHORT 2b0207 tests=49 fill=100% BROKEN",
+          "FVG SHORT aee586 tests=15 fill=100% BROKEN",
+          "FVG SHORT b0bd90 tests=33 fill=100% BROKEN",
+          "FVG SHORT 81fd7e tests=35 fill=100% BROKEN",
+          "FVG SHORT 3a1eea tests=39 fill=100% BROKEN",
+          "FVG SHORT cda843 tests=19 fill=100% BROKEN"
+        ]
+      },
+      "side": "SHORT",
+      "symbol": "SOL/USDT",
+      "synthetic": false,
+      "ts": "2023-09-18T15:45:00+00:00",
+      "window": [
+        2779,
+        3379
+      ]
+    },
+    {
+      "event_id": "120ddf2066bd111a139eb1ba54306c949abf3df3a46c796ad85716eff070fc6f",
+      "file": "SOL_USDT_break_retest_120ddf20.png",
+      "idx": 4654,
+      "kind": "break_retest",
+      "note": "обратный тест FVG SHORT после пробоя (реакция на баре 4655)",
+      "render": {
+        "file": "SOL_USDT_break_retest_120ddf20.png",
+        "partial_days": 2,
+        "window_end": "2023-10-08T04:30:00+00:00",
+        "window_start": "2023-10-01T22:30:00+00:00",
+        "zones": [
+          "FVG SHORT db6649 tests=12 fill=100% ACTIVE",
+          "FVG SHORT 740c18 tests=13 fill=55% ACTIVE",
+          "FVG SHORT fd5385 tests=18 fill=83% ACTIVE",
+          "FVG SHORT 5c297c tests=20 fill=100% ACTIVE",
+          "FVG SHORT 04a088 tests=25 fill=100% ACTIVE",
+          "FVG SHORT d151f9 tests=55 fill=100% BROKEN"
+        ]
+      },
+      "side": "LONG",
+      "symbol": "SOL/USDT",
+      "synthetic": false,
+      "ts": "2023-10-05T01:30:00+00:00",
+      "window": [
+        4354,
+        4954
+      ]
+    }
+  ],
+  "manifest": "inputs/visual.json",
+  "profile_hash": "2d405fecc8ccd787541b9156a34c2143f9b0f0ecc6a2de6e9d9153d5a0e9b40e",
+  "protocol": {
+    "charts": [
+      {
+        "event_id": "e34db291e45ed0f5acc473e526ad1981cdace5915dba5c2f1043cb0dfcb868ad",
+        "file": "BTC_USDT_plain_dr_e34db291.png",
+        "kind": "plain_dr",
+        "symbol": "BTC/USDT",
+        "synthetic": false
+      },
+      {
+        "event_id": "058ad2e315225231edb70430a8fdf3cd5d8cbf1f1fc7d8ebc19053d49c5013be",
+        "file": "BTC_USDT_stretch_or_break_058ad2e3.png",
+        "kind": "stretch_or_break",
+        "symbol": "BTC/USDT",
+        "synthetic": false
+      },
+      {
+        "event_id": "cac4e1f68cc5b08653fefc46206a5ea42d97a4edead7b8fba14e919fbdc2a2d1",
+        "file": "BTC_USDT_coinciding_zones_cac4e1f6.png",
+        "kind": "coinciding_zones",
+        "symbol": "BTC/USDT",
+        "synthetic": false
+      },
+      {
+        "event_id": "91d5bb98065022d87b1266d95dc984720d5b9b4d2359e43cccf72121fa03eb5d",
+        "file": "BTC_USDT_deviation_reclaim_91d5bb98.png",
+        "kind": "deviation_reclaim",
+        "symbol": "BTC/USDT",
+        "synthetic": false
+      },
+      {
+        "event_id": "206a7a260722097a1f95d45c88e2912b0c304aefe352aa4f267cb4b0b1202c36",
+        "file": "BTC_USDT_break_retest_206a7a26.png",
+        "kind": "break_retest",
+        "symbol": "BTC/USDT",
+        "synthetic": false
+      },
+      {
+        "event_id": "ad63571cc8e6fd6a738c3cf2acaa6fe27b4521a955c0f9e466f880c819fc8d15",
+        "file": "ETH_USDT_plain_dr_ad63571c.png",
+        "kind": "plain_dr",
+        "symbol": "ETH/USDT",
+        "synthetic": false
+      },
+      {
+        "event_id": "c185e2a8aaf83415a4e2b1a114469b22b01f1bfac946fbbb2e492a952bd5673d",
+        "file": "ETH_USDT_stretch_or_break_c185e2a8.png",
+        "kind": "stretch_or_break",
+        "symbol": "ETH/USDT",
+        "synthetic": false
+      },
+      {
+        "event_id": "7b769935553a88f9a41a922cb42e4cb65c235d335de76f9ea43d21dbabb54670",
+        "file": "ETH_USDT_coinciding_zones_7b769935.png",
+        "kind": "coinciding_zones",
+        "symbol": "ETH/USDT",
+        "synthetic": false
+      },
+      {
+        "event_id": "a19b950dc62ce869813061f2a3e91653b4ef29eb76ac5e8f81440faf129e75e5",
+        "file": "ETH_USDT_deviation_reclaim_a19b950d.png",
+        "kind": "deviation_reclaim",
+        "symbol": "ETH/USDT",
+        "synthetic": false
+      },
+      {
+        "event_id": "26c5a93b5ec1753f4ab4b60eec04356f67d56bc85b07a398695f0cdf47beafbd",
+        "file": "ETH_USDT_break_retest_26c5a93b.png",
+        "kind": "break_retest",
+        "symbol": "ETH/USDT",
+        "synthetic": false
+      },
+      {
+        "event_id": "c7e8f37c64f1eb29d0e27dec8f4f00e7457363dab003c5070adbd9de49187c71",
+        "file": "SOL_USDT_plain_dr_c7e8f37c.png",
+        "kind": "plain_dr",
+        "symbol": "SOL/USDT",
+        "synthetic": false
+      },
+      {
+        "event_id": "b620cb774cf4c14ab8b493c1ea11c7ecd2157d120b890df962798ec26e7bbb58",
+        "file": "SOL_USDT_stretch_or_break_b620cb77.png",
+        "kind": "stretch_or_break",
+        "symbol": "SOL/USDT",
+        "synthetic": false
+      },
+      {
+        "event_id": "367b0d3855247c430aae18467c12d1dc20ad6e9056f57f3ca6436b8fe8022c8c",
+        "file": "SOL_USDT_coinciding_zones_367b0d38.png",
+        "kind": "coinciding_zones",
+        "symbol": "SOL/USDT",
+        "synthetic": false
+      },
+      {
+        "event_id": "bdc040580d3168aa562bbf0a866ce3bf13d9a78973fea87323173dd598038ca6",
+        "file": "SOL_USDT_deviation_reclaim_bdc04058.png",
+        "kind": "deviation_reclaim",
+        "symbol": "SOL/USDT",
+        "synthetic": false
+      },
+      {
+        "event_id": "120ddf2066bd111a139eb1ba54306c949abf3df3a46c796ad85716eff070fc6f",
+        "file": "SOL_USDT_break_retest_120ddf20.png",
+        "kind": "break_retest",
+        "symbol": "SOL/USDT",
+        "synthetic": false
+      }
+    ],
+    "counts": {
+      "real": 15,
+      "synthetic": 0,
+      "total": 15
+    },
+    "display_params": {
+      "fractal_lr": [
+        2,
+        2
+      ],
+      "note": "пороги отображения, а не исследовательские пороги",
+      "ob_impulse_atr": "1",
+      "window_bars": 300,
+      "x2_volume_sma": 20
+    },
+    "profile_hash": "2d405fecc8ccd787541b9156a34c2143f9b0f0ecc6a2de6e9d9153d5a0e9b40e",
+    "selection_rule": {
+      "kinds": [
+        "plain_dr",
+        "stretch_or_break",
+        "coinciding_zones",
+        "deviation_reclaim",
+        "break_retest"
+      ],
+      "per_symbol": 5,
+      "rule": "first_suitable_non_repeating_after_warmup",
+      "total": 15
+    },
+    "shortages": [],
+    "status": "READY",
+    "warmup": {
+      "bars": 916,
+      "composition": "W1 bucket 672 + H4 ATR(14) x 16 + volume SMA(20)",
+      "end_utc": "2023-08-27T03:00:00+00:00",
+      "start_utc": "2023-08-17T14:00:00+00:00"
+    },
+    "window_end": "2026-12-17T13:30:00+00:00",
+    "window_start": "2023-08-27T03:00:00+00:00"
+  },
+  "schema_version": 1
+}

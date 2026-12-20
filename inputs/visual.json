@@ -1,0 +1,179 @@
+{
+  "datasets": [
+    {
+      "as_of_utc": "2026-12-17T13:30:00.032256+00:00",
+      "exchange": "binance",
+      "file": {
+        "bytes": 4013152,
+        "sha256": "c87f66687858b7ee5bb1b5e9ae94b2755b9840fe08d2939aaba79fc460ed74a4"
+      },
+      "gaps": [],
+      "issues": [],
+      "manifest_path": "../ohlcv_cache/BTC_USDT_swap_15m.parquet.manifest.json",
+      "market_type": "swap",
+      "path": "../ohlcv_cache/BTC_USDT_swap_15m.parquet",
+      "price_kind": "last",
+      "range": {
+        "bars": 116926,
+        "end": "2026-12-17T13:15:00+00:00",
+        "start": "2023-08-17T14:00:00+00:00"
+      },
+      "source": "update_history",
+      "status": "READY",
+      "step": {
+        "estimated": true,
+        "tick_effective_from": "2023-08-17T14:00:00+00:00",
+        "tick_size": "0.1",
+        "tick_source": "warmup_min_delta",
+        "warmup_prefix": {
+          "bars": 916,
+          "end_utc": "2023-08-27T03:00:00+00:00",
+          "sha256": "01abaec7a2c2bcf7d979fac5a6f960675e5f427cf0d88194adef7a1e37a1af77",
+          "start_utc": "2023-08-17T14:00:00+00:00"
+        }
+      },
+      "symbol": "BTC/USDT",
+      "timeframe": "15m",
+      "volume": {
+        "kind": "trades",
+        "provenance_ref": "backtest/cache_ohlcv.py:update_history->data/exchange_client; binance kline; https://developers.binance.com/en/docs/catalog/core-trading-spot-trading/api/rest-api/market",
+        "shares": {
+          "known": "1.000000",
+          "rows": 116926,
+          "unknown": "0.000000",
+          "zero": "0.000000"
+        },
+        "unit": "base_asset"
+      }
+    },
+    {
+      "as_of_utc": "2026-12-17T13:30:01.108187+00:00",
+      "exchange": "binance",
+      "file": {
+        "bytes": 3791131,
+        "sha256": "3dcf120e4f39b827218266d13e2c2bc8d2d61f37dffb548110630b7eef666d91"
+      },
+      "gaps": [],
+      "issues": [],
+      "manifest_path": "../ohlcv_cache/ETH_USDT_swap_15m.parquet.manifest.json",
+      "market_type": "swap",
+      "path": "../ohlcv_cache/ETH_USDT_swap_15m.parquet",
+      "price_kind": "last",
+      "range": {
+        "bars": 116926,
+        "end": "2026-12-17T13:15:00+00:00",
+        "start": "2023-08-17T14:00:00+00:00"
+      },
+      "source": "update_history",
+      "status": "READY",
+      "step": {
+        "estimated": true,
+        "tick_effective_from": "2023-08-17T14:00:00+00:00",
+        "tick_size": "0.01",
+        "tick_source": "warmup_min_delta",
+        "warmup_prefix": {
+          "bars": 916,
+          "end_utc": "2023-08-27T03:00:00+00:00",
+          "sha256": "263544c691f0506f5ab0f135f06ed8d3cdf36b50bd97c4d6788a13b0d91445e7",
+          "start_utc": "2023-08-17T14:00:00+00:00"
+        }
+      },
+      "symbol": "ETH/USDT",
+      "timeframe": "15m",
+      "volume": {
+        "kind": "trades",
+        "provenance_ref": "backtest/cache_ohlcv.py:update_history->data/exchange_client; binance kline; https://developers.binance.com/en/docs/catalog/core-trading-spot-trading/api/rest-api/market",
+        "shares": {
+          "known": "1.000000",
+          "rows": 116926,
+          "unknown": "0.000000",
+          "zero": "0.000000"
+        },
+        "unit": "base_asset"
+      }
+    },
+    {
+      "as_of_utc": "2026-12-17T13:30:02.368252+00:00",
+      "exchange": "binance",
+      "file": {
+        "bytes": 3033454,
+        "sha256": "d7e9b5dc759f692d859019afff37994d450f85fecbd60b7d69d8885f11a8a106"
+      },
+      "gaps": [],
+      "issues": [],
+      "manifest_path": "../ohlcv_cache/SOL_USDT_swap_15m.parquet.manifest.json",
+      "market_type": "swap",
+      "path": "../ohlcv_cache/SOL_USDT_swap_15m.parquet",
+      "price_kind": "last",
+      "range": {
+        "bars": 116926,
+        "end": "2026-12-17T13:15:00+00:00",
+        "start": "2023-08-17T14:00:00+00:00"
+      },
+      "source": "update_history",
+      "status": "READY",
+      "step": {
+        "estimated": true,
+        "tick_effective_from": "2023-08-17T14:00:00+00:00",
+        "tick_size": "0.001",
+        "tick_source": "warmup_min_delta",
+        "warmup_prefix": {
+          "bars": 916,
+          "end_utc": "2023-08-27T03:00:00+00:00",
+          "sha256": "17322f7506ea0b8b00481dcf6c2da77cdce393656988a4ef5ac667b4b3c1c836",
+          "start_utc": "2023-08-17T14:00:00+00:00"
+        }
+      },
+      "symbol": "SOL/USDT",
+      "timeframe": "15m",
+      "volume": {
+        "kind": "trades",
+        "provenance_ref": "backtest/cache_ohlcv.py:update_history->data/exchange_client; binance kline; https://developers.binance.com/en/docs/catalog/core-trading-spot-trading/api/rest-api/market",
+        "shares": {
+          "known": "1.000000",
+          "rows": 116926,
+          "unknown": "0.000000",
+          "zero": "0.000000"
+        },
+        "unit": "base_asset"
+      }
+    }
+  ],
+  "issues": [
+    {
+      "code": "RZ_INSTRUMENT_SPEC_ABSENT",
+      "detail": "спецификация свойств инструментов не передана: тик оценивается на прогреве (estimated=true) и не переносится в T1",
+      "path": "rz_t0.json",
+      "severity": "warning"
+    }
+  ],
+  "schema_version": 1,
+  "selection_rule": {
+    "kinds": [
+      "plain_dr",
+      "stretch_or_break",
+      "coinciding_zones",
+      "deviation_reclaim",
+      "break_retest"
+    ],
+    "per_symbol": 5,
+    "rule": "first_suitable_non_repeating_after_warmup",
+    "total": 15
+  },
+  "status": "READY",
+  "symbols": [
+    "BTC/USDT",
+    "ETH/USDT",
+    "SOL/USDT"
+  ],
+  "warmup": {
+    "bars": 916,
+    "composition": "W1 bucket 672 + H4 ATR(14) x 16 + volume SMA(20)",
+    "end_utc": "2023-08-27T03:00:00+00:00",
+    "start_utc": "2023-08-17T14:00:00+00:00"
+  },
+  "window": {
+    "end_utc": "2026-12-17T13:30:00+00:00",
+    "start_utc": "2023-08-27T03:00:00+00:00"
+  }
+}
