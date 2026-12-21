@@ -104,11 +104,53 @@ def make_visual_cache(cache_dir: Path, **kw):
                       df=make_df(base_q=2000 + i * 1000), **kw)
 
 
-def build_and_write(cache, out, spec=None, inst=None):
-    outputs = rz.build_outputs(cache, out, spec, inst)
+def build_and_write(cache, out, spec=None, inst=None, **kw):
+    outputs = rz.build_outputs(cache, out, spec, inst, **kw)
     for name, obj in outputs.items():
         rz.atomic_write_json(out / name, obj)
     return outputs
+
+
+def make_prov(tmp_path: Path, text="binance USD-M snapshot tick evidence"):
+    p = tmp_path / "prov.txt"
+    p.write_text(text, encoding="utf-8")
+    return "prov.txt", rz.sha256_file(p)
+
+
+def iv(start, end, tick="0.05", ref="prov.txt", sha=None, **over):
+    d = {"effective_from_utc": start, "effective_to_utc": end,
+         "tick_size": tick, "tick_source": "PRICE_FILTER.tickSize",
+         "provenance_ref": ref, "provenance_sha256": sha,
+         "change_ref": None}
+    d.update(over)
+    return d
+
+
+def make_instrument_spec(tmp_path: Path, symbols=("BTC/USDT",), *,
+                         tick="0.05", intervals=None, market="swap",
+                         exchange="binance", price_kind="last",
+                         source="update_history", vol_kind="trades",
+                         vol_unit="base_asset", vol_field="volume",
+                         vol_ref=True):
+    ref, sha = make_prov(tmp_path)
+    rows = []
+    for sym in symbols:
+        ivs = intervals if intervals is not None else [
+            iv("2025-12-01T00:00:00Z", "2027-01-01T00:00:00Z",
+               tick=tick, sha=sha)]
+        rows.append({
+            "exchange": exchange, "market_type": market, "symbol": sym,
+            "exchange_symbol": sym.replace("/", ""),
+            "contract_type": "PERPETUAL", "timeframe": "15m",
+            "price_kind": price_kind, "source": source,
+            "tick_intervals": ivs,
+            "volume": {
+                "kind": vol_kind, "unit": vol_unit, "field": vol_field,
+                "provenance_ref": ref if vol_ref else None,
+                "provenance_sha256": sha if vol_ref else None,
+            },
+        })
+    return {"schema_version": 2, "instruments": rows}
 
 
 def _codes(issues, severity=None):
@@ -190,25 +232,25 @@ def test_universe_spec_window_fixes_missing_field(tmp_path):
     assert uni["status"] == "BLOCKED"
 
 
-def test_confirmed_instrument_spec_tick(tmp_path):
+def test_confirmed_instrument_spec_v2_tick(tmp_path):
+    """B13: схема 2 с версионированными tick_intervals; подтверждённый тик
+    без оценки; непокрытый инструмент не оценивается молча."""
     cache = tmp_path / "cache"
     make_visual_cache(cache)
-    inst = {"instruments": [{
-        "exchange": "binance", "market_type": "swap",
-        "symbol": "BTC/USDT", "timeframe": "15m",
-        "tick_size": "0.05", "tick_source": "exchange_info",
-        "tick_effective_from": "2026-01-01T00:00:00+00:00",
-    }]}
+    inst = make_instrument_spec(tmp_path, ("BTC/USDT",), tick="0.05")
     out = tmp_path / "out"
-    build_and_write(cache, out, None, inst)
+    build_and_write(cache, out, None, inst, instrument_spec_dir=tmp_path)
     prof = json.loads((out / "rz_t0.json").read_text("utf-8"))
     btc = next(i for i in prof["instruments"] if i["symbol"] == "BTC/USDT")
     eth = next(i for i in prof["instruments"] if i["symbol"] == "ETH/USDT")
     assert btc["tick_source"] == "confirmed_spec"
     assert btc["estimated"] is False
     assert btc["tick_size"] == "0.05"
-    assert eth["tick_source"] == "warmup_min_delta"
-    assert eth["estimated"] is True
+    assert btc["tick_intervals"]
+    # ETH нет в спецификации: молчаливой оценки нет, инструмент заблокирован
+    assert eth["tick_source"] is None and eth["estimated"] is None
+    assert eth["status"] == "BLOCKED"
+    assert "RZ_SPEC_INSTRUMENT_MISSING" in _codes(eth["issues"])
     # off-grid данные при подтверждённом тике — фиксируется слот
     df_bad = make_df()
     df_bad.iloc[500, df_bad.columns.get_loc("close")] += 0.003
@@ -216,14 +258,17 @@ def test_confirmed_instrument_spec_tick(tmp_path):
     make_visual_cache(cache2)
     write_dataset(cache2, "BTC/USDT", df=df_bad)
     out2 = tmp_path / "out2"
-    build_and_write(cache2, out2, None, inst)
+    build_and_write(cache2, out2, None, inst,
+                    instrument_spec_dir=tmp_path)
     prof2 = json.loads((out2 / "rz_t0.json").read_text("utf-8"))
     btc2 = next(i for i in prof2["instruments"]
                 if i["symbol"] == "BTC/USDT")
     assert "RZ_TICK_GRID_LATE" in _codes(btc2["issues"])
     assert btc2["status"] == "BLOCKED"
-    assert "idx=500" in next(i["detail"] for i in btc2["issues"]
-                             if i["code"] == "RZ_TICK_GRID_LATE")
+    late = next(i for i in btc2["issues"]
+                if i["code"] == "RZ_TICK_GRID_LATE")
+    assert "idx=500" in late["detail"]
+    assert "price=" in late["detail"] and "tick=" in late["detail"]
 
 
 # ------------------------------------------------------------- негативы
@@ -467,3 +512,292 @@ def test_empty_cache_blocked(tmp_path):
     assert outputs["visual.json"]["status"] == "BLOCKED"
     assert outputs["universe35.json"]["status"] == "BLOCKED"
     assert "RZ_CACHE_EMPTY" in _codes(outputs["visual.json"]["issues"])
+
+
+# ---------------------------------------- B13-B16: схема 2 и строгие проверки
+
+
+def test_spec_v2_rejects_v1_empty_partial_duplicate_and_mismatch(tmp_path):
+    """B13: v1 не даёт READY; пустой/частичный spec, дубликат ключа,
+    несовпадение source/price_kind с манифестом блокируют допуск."""
+    import copy
+    cache = tmp_path / "cache"
+    make_visual_cache(cache)
+    # Старая плоская схема 1 не даёт исследовательского допуска.
+    v1 = {"instruments": [{
+        "exchange": "binance", "market_type": "swap",
+        "symbol": "BTC/USDT", "timeframe": "15m",
+        "tick_size": "0.05", "tick_source": "exchange_info",
+        "tick_effective_from": "2026-01-01T00:00:00+00:00"}]}
+    o1 = build_and_write(cache, tmp_path / "o1", None, v1,
+                         instrument_spec_dir=tmp_path)
+    assert "RZ_SPEC_SCHEMA_V1" in _codes(o1["rz_t0.json"]["issues"])
+    assert all(i["status"] == "BLOCKED"
+               for i in o1["rz_t0.json"]["instruments"])
+    # Пустой и частичный spec.
+    o2 = build_and_write(cache, tmp_path / "o2", None,
+                         {"schema_version": 2, "instruments": []},
+                         instrument_spec_dir=tmp_path)
+    assert "RZ_SPEC_EMPTY" in _codes(o2["rz_t0.json"]["issues"])
+    o3 = build_and_write(cache, tmp_path / "o3", None,
+                         {"schema_version": 2, "instruments": [
+                             {"exchange": "binance"}]},
+                         instrument_spec_dir=tmp_path)
+    assert "RZ_SPEC_FIELD_MISSING" in _codes(o3["rz_t0.json"]["issues"])
+    # Дубликат ключа (exchange,market,symbol,timeframe) запрещён.
+    dup = make_instrument_spec(tmp_path, ("BTC/USDT", "ETH/USDT", "SOL/USDT"))
+    dup["instruments"].append(copy.deepcopy(dup["instruments"][0]))
+    o4 = build_and_write(cache, tmp_path / "o4", None, dup,
+                         instrument_spec_dir=tmp_path)
+    codes4 = _codes(o4["rz_t0.json"]["issues"])
+    assert "RZ_DUPLICATE_INSTRUMENT_KEY" in codes4
+    o4_done = json.loads((tmp_path / "o4" / "rz_t0.json").read_text("utf-8"))
+    assert all(i["status"] == "BLOCKED" for i in o4_done["instruments"])
+    # Несовпадение source/price_kind с манифестом.
+    cache_src = tmp_path / "cache_src"
+    write_dataset(cache_src, "BTC/USDT", source="manual_csv")
+    inst_ok = make_instrument_spec(tmp_path, ("BTC/USDT",),
+                                   source="update_history")
+    o5 = build_and_write(cache_src, tmp_path / "o5", None, inst_ok,
+                         instrument_spec_dir=tmp_path)
+    btc5 = next(i for i in o5["rz_t0.json"]["instruments"]
+                if i["symbol"] == "BTC/USDT")
+    assert "RZ_SPEC_MANIFEST_MISMATCH" in _codes(btc5["issues"])
+    assert btc5["status"] == "BLOCKED"
+
+
+def test_tick_intervals_boundary_split_gap_overlap_and_future_hash(tmp_path):
+    """B13: на effective_from_utc действует новый тик; смена внутри 15m
+    блокирует слот; дыры/перекрытия/невалидный тик запрещены; хеш
+    профиля не зависит от будущих интервалов."""
+    cache = tmp_path / "cache"
+    make_visual_cache(cache)
+    _, sha = make_prov(tmp_path)
+    bnd = "2026-01-10T13:00:00Z"       # открытие окна (idx=916)
+    ivs = [iv("2025-12-01T00:00:00Z", bnd, "0.05", sha=sha),
+           iv(bnd, "2027-01-01T00:00:00Z", "0.10", sha=sha)]
+    inst = make_instrument_spec(tmp_path, ("BTC/USDT",), intervals=ivs)
+    o1 = build_and_write(cache, tmp_path / "o1", None, inst,
+                         instrument_spec_dir=tmp_path)
+    btc = next(i for i in o1["rz_t0.json"]["instruments"]
+               if i["symbol"] == "BTC/USDT")
+    late = [i for i in btc["issues"] if i["code"] == "RZ_TICK_GRID_LATE"]
+    assert late and "idx=916" in late[0]["detail"]
+    # Смена внутри 15m слота (не на сетке) блокирует слот.
+    split = [iv("2025-12-01T00:00:00Z", "2026-01-05T00:07:00Z", "0.05",
+                sha=sha),
+             iv("2026-01-05T00:07:00Z", "2027-01-01T00:00:00Z", "0.05",
+                sha=sha)]
+    inst_s = make_instrument_spec(tmp_path, ("BTC/USDT",), intervals=split)
+    o2 = build_and_write(cache, tmp_path / "o2", None, inst_s,
+                         instrument_spec_dir=tmp_path)
+    btc2 = next(i for i in o2["rz_t0.json"]["instruments"]
+                if i["symbol"] == "BTC/USDT")
+    assert "RZ_TICK_SPLIT_SLOT" in _codes(btc2["issues"])
+    # Дыра и перекрытие интервалов.
+    gap = [iv("2025-12-01T00:00:00Z", "2026-01-05T00:00:00Z", "0.05",
+              sha=sha),
+           iv("2026-01-05T01:00:00Z", "2027-01-01T00:00:00Z", "0.05",
+              sha=sha)]
+    inst_g = make_instrument_spec(tmp_path, ("BTC/USDT",), intervals=gap)
+    o3 = build_and_write(cache, tmp_path / "o3", None, inst_g,
+                         instrument_spec_dir=tmp_path)
+    assert "RZ_TICK_INTERVAL_GAP" in _codes(o3["rz_t0.json"]["issues"])
+    overlap = [iv("2025-12-01T00:00:00Z", "2026-01-05T02:00:00Z", "0.05",
+                  sha=sha),
+               iv("2026-01-05T01:00:00Z", "2027-01-01T00:00:00Z", "0.05",
+                  sha=sha)]
+    inst_o = make_instrument_spec(tmp_path, ("BTC/USDT",),
+                                  intervals=overlap)
+    o4 = build_and_write(cache, tmp_path / "o4", None, inst_o,
+                         instrument_spec_dir=tmp_path)
+    assert "RZ_TICK_INTERVAL_OVERLAP" in _codes(o4["rz_t0.json"]["issues"])
+    # Неположительный тик.
+    bad = [iv("2025-12-01T00:00:00Z", "2027-01-01T00:00:00Z", "-0.05",
+              sha=sha)]
+    inst_b = make_instrument_spec(tmp_path, ("BTC/USDT",), intervals=bad)
+    o5 = build_and_write(cache, tmp_path / "o5", None, inst_b,
+                         instrument_spec_dir=tmp_path)
+    assert "RZ_TICK_INTERVAL_INVALID" in _codes(o5["rz_t0.json"]["issues"])
+    # Будущий интервал после окна не меняет активный хеш профиля.
+    inst_a = make_instrument_spec(tmp_path, VIS, tick="0.05")
+    fut = make_instrument_spec(tmp_path, VIS, tick="0.05")
+    for row in fut["instruments"]:
+        row["tick_intervals"].append(
+            iv("2027-01-01T00:00:00Z", "2028-01-01T00:00:00Z", "0.001",
+               sha=sha))
+    oa = build_and_write(cache, tmp_path / "oa", None, inst_a,
+                         instrument_spec_dir=tmp_path)
+    ob = build_and_write(cache, tmp_path / "ob", None, fut,
+                         instrument_spec_dir=tmp_path)
+    assert oa["rz_t0.json"]["profile_hash"] == \
+        ob["rz_t0.json"]["profile_hash"]
+    assert all(i["status"] == "READY"
+               for i in oa["rz_t0.json"]["instruments"])
+
+
+def test_toctou_rechecks_sha_after_read(tmp_path, monkeypatch):
+    """B15: подмена файла между проверкой и чтением ловится повторной
+    сверкой SHA-256 после чтения."""
+    cache = tmp_path / "cache"
+    make_visual_cache(cache)
+    orig = rz.read_frame
+
+    def tamper(path):
+        df = orig(path)
+        if path.name.startswith("BTC_USDT"):
+            bad = df.copy()
+            bad.iloc[10, bad.columns.get_loc("close")] += 0.05
+            bad.to_parquet(path)          # подмена уже после проверки SHA
+        return df
+
+    monkeypatch.setattr(rz, "read_frame", tamper)
+    out = tmp_path / "out"
+    outputs = build_and_write(cache, out, None, None)
+    btc = next(i for i in outputs["rz_t0.json"]["instruments"]
+               if i["symbol"] == "BTC/USDT")
+    assert "RZ_SHA_MISMATCH_AFTER_READ" in _codes(btc["issues"])
+    assert btc["status"] == "BLOCKED"
+
+
+def test_volume_proof_unproven_and_shares_strict_interval(tmp_path):
+    """B16: доли known/unknown/zero и счётчик нулей — строго по окну;
+    неподтверждённый объём -> unavailable и H-004 BLOCKED; ссылка USD-M."""
+    df = make_df(n=40)
+    df.loc[df.index[25], "volume"] = 0.0
+    df.loc[df.index[30], "volume"] = float("nan")
+    df.loc[df.index[2], "volume"] = float("nan")     # вне окна не влияет
+    shares = rz.volume_shares(
+        df, interval=(df.index[20].to_pydatetime(),
+                      (df.index[-1].to_pydatetime()
+                       + pd.Timedelta(minutes=15))))
+    assert shares["rows"] == 20
+    assert shares["zero_count"] == 1
+    assert shares["unknown"] == f"{1 / 20:.6f}"
+    assert shares["zero"] == f"{1 / 20:.6f}"
+    assert shares["known"] == f"{18 / 20:.6f}"
+    kind, unit, ref = rz.volume_kind_of(
+        {"source": "update_history", "exchange": "binance",
+         "market_type": "swap"})
+    assert kind == "trades" and unit == "base_asset"
+    assert "usds-margined-futures" in ref
+    assert "catalog" not in ref
+    # Неподтверждённый volume схемы 2 -> unavailable + предупреждение.
+    cache = tmp_path / "cache"
+    make_visual_cache(cache)
+    inst = make_instrument_spec(tmp_path, VIS, vol_kind="quote_asset")
+    o = build_and_write(cache, tmp_path / "o", None, inst,
+                        instrument_spec_dir=tmp_path)
+    btc = next(i for i in o["rz_t0.json"]["instruments"]
+               if i["symbol"] == "BTC/USDT")
+    assert btc["volume_kind"] == "unavailable"
+    assert "RZ_VOLUME_KIND_UNPROVEN" in _codes(btc["issues"])
+
+
+def test_selected_pool_ab_approval_and_require_ready(tmp_path, monkeypatch):
+    """B14: A29/B34, approval_ref=null -> BLOCKED/pool_id=null; окно и
+    состав точные; --require-ready selected: коды 0/1/3."""
+    assert len(rz.POOLS["A29"]["symbols"]) == 29
+    assert len(rz.POOLS["B34"]["symbols"]) == 34
+    assert "STG/USDT" not in rz.POOLS["A29"]["symbols"]
+    assert set(rz.POOLS["A29"]["symbols"]) < set(rz.POOLS["B34"]["symbols"])
+    assert rz.POOLS["A29"]["window"]["end_utc"].endswith("T13:15:00Z")
+    # Малый тестовый пул A29 под 1000-строчный кэш (окно после 916).
+    pool = {"symbols": tuple(sorted(VIS)),
+            "window": {"start_utc": "2026-01-10T13:00:00Z",
+                       "end_utc": "2026-01-11T10:00:00Z"},
+            "warmup_bars": 916}
+    monkeypatch.setitem(rz.POOLS, "A29", pool)
+    cache = tmp_path / "cache"
+    make_visual_cache(cache)
+    inst = make_instrument_spec(tmp_path, VIS)
+    base = {"schema_version": 2, "pool_id": "A29", "approval_ref": None,
+            "exchange": "binance", "market_type": "swap",
+            "timeframe": "15m", "price_kind": "last",
+            "symbols": list(pool["symbols"]), "window": pool["window"],
+            "warmup_bars": 916}
+    # Без утверждения: BLOCKED, pool_id null; visual независим и READY.
+    o1 = build_and_write(cache, tmp_path / "o1", base, inst,
+                         instrument_spec_dir=tmp_path)
+    sel1 = o1["universe_selected.json"]
+    assert sel1["status"] == "BLOCKED" and sel1["pool_id"] is None
+    assert "RZ_APPROVAL_MISSING" in _codes(sel1["issues"])
+    assert o1["visual.json"]["status"] == "READY"
+    # Утверждённый A29: READY, h004 READY, окно/состав/прогрев точные.
+    approved = dict(base, approval_ref="approval-2026-01")
+    o2 = build_and_write(cache, tmp_path / "o2", approved, inst,
+                         instrument_spec_dir=tmp_path)
+    sel2 = o2["universe_selected.json"]
+    assert sel2["status"] == "READY" and sel2["pool_id"] == "A29"
+    assert sel2["h004"]["status"] == "READY"
+    assert sel2["window"] == pool["window"]
+    assert sel2["warmup_bars"] == 916
+    assert sel2["expected_symbols"] == list(pool["symbols"])
+    assert sel2["approval_ref"] == "approval-2026-01"
+    assert len(sel2["datasets"]) == len(pool["symbols"])
+    # CLI: --require-ready selected -> 0 READY, 1 BLOCKED, 3 конфликт.
+    uspec = tmp_path / "universe_spec.json"
+    uspec.write_text(json.dumps(approved), encoding="utf-8")
+    ispec = tmp_path / "instrument_spec.json"
+    ispec.write_text(json.dumps(inst), encoding="utf-8")
+    rc = rz.main(["--cache-dir", str(cache),
+                  "--out-dir", str(tmp_path / "cli_out"),
+                  "--universe-spec", str(uspec),
+                  "--instrument-spec", str(ispec),
+                  "--require-ready", "selected"])
+    assert rc == 0
+    uspec_null = tmp_path / "universe_spec_null.json"
+    uspec_null.write_text(json.dumps(
+        dict(approved, approval_ref=None, pool_id="B34")), encoding="utf-8")
+    rc1 = rz.main(["--cache-dir", str(cache),
+                   "--out-dir", str(tmp_path / "cli_out2"),
+                   "--universe-spec", str(uspec_null),
+                   "--instrument-spec", str(ispec),
+                   "--require-ready", "selected"])
+    assert rc1 == rz.EXIT_NOT_READY
+    rc3 = rz.main(["--cache-dir", str(cache),
+                   "--out-dir", str(tmp_path / "o2"),
+                   "--universe-spec", str(uspec_null),
+                   "--instrument-spec", str(ispec)])
+    assert rc3 == rz.EXIT_CONFLICT
+
+
+def test_short_warmup_with_confirmed_tick_blocks_selected(tmp_path,
+                                                          monkeypatch):
+    """B14: короткий прогрев блокирует исследовательский READY даже при
+    подтверждённом тике; STG-проблема не блокирует visual."""
+    pool_syms = ("BTC/USDT", "ETH/USDT", "SOL/USDT", "XRP/USDT")
+    pool = {"symbols": pool_syms,
+            "window": {"start_utc": "2026-01-10T13:00:00Z",
+                       "end_utc": "2026-01-11T10:00:00Z"},
+            "warmup_bars": 916}
+    monkeypatch.setitem(rz.POOLS, "A29", pool)
+    cache = tmp_path / "cache"
+    make_visual_cache(cache)
+    # XRP (только в пуле, не в visual): 900 строк — прогрев 916 не набран.
+    write_dataset(cache, "XRP/USDT", df=make_df(n=900, base_q=3000))
+    write_dataset(cache, "STG/USDT", df=make_df(base_q=500),
+                  write_manifest=False)
+    inst = make_instrument_spec(tmp_path, pool_syms)
+    spec = {"schema_version": 2, "pool_id": "A29",
+            "approval_ref": "approval-2026-01",
+            "exchange": "binance", "market_type": "swap",
+            "timeframe": "15m", "price_kind": "last",
+            "symbols": list(pool["symbols"]), "window": pool["window"],
+            "warmup_bars": 916}
+    o = build_and_write(cache, tmp_path / "o", spec, inst,
+                        instrument_spec_dir=tmp_path)
+    xrp_row = next(i for i in o["rz_t0.json"]["instruments"]
+                   if i["symbol"] == "XRP/USDT")
+    assert xrp_row["tick_source"] == "confirmed_spec"
+    assert xrp_row["estimated"] is False
+    sel = o["universe_selected.json"]
+    assert sel["status"] == "BLOCKED"
+    xrp_ds = next(d for d in sel["datasets"] if d["symbol"] == "XRP/USDT")
+    assert xrp_ds["status"] == "BLOCKED"
+    assert "RZ_WARMUP_SHORT" in _codes(xrp_ds["issues"])
+    assert o["visual.json"]["status"] == "READY"
+    assert len(o["universe35.json"]["expected_symbols"]) == 35
+    stg = next(d for d in o["universe35.json"]["datasets"]
+               if d["symbol"] == "STG/USDT")
+    assert stg["status"] == "BLOCKED"

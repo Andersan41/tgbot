@@ -67,22 +67,33 @@ def slot_grid(start: datetime, tf: TF) -> list[datetime]:
     return out
 
 
+def _on_grid(t: datetime) -> datetime:
+    """Метка строго на сетке 15m: округление до слота запрещено (2.1 п.1)."""
+    t = as_utc(t)
+    if t != floor_15m_utc(t):
+        raise ValueError("RZ_SLOT_TIME")
+    return t
+
+
 def detect_time_gaps(slot_opens: Iterable[datetime], tf: TF,
                      until: datetime) -> list[tuple[datetime, datetime]]:
     """Пропущенные завершённые слоты 15m на ожидаемой сетке.
 
-    Сетка строится от корзины, содержащей первый слот, до until
-    включительно (хвост до T). Возвращает интервалы
+    Единая граница open<T: учитывается сетка строго до until — слот,
+    открывающийся в момент T, ещё формируется и пропуском не считается.
+    Сетка начинается с первого наблюдённого слота, поэтому обрезанная
+    левая граница источника не превращается в пропуски. Метки вне сетки
+    отклоняются, а не округляются. Возвращает интервалы
     (первый_пропуск, конец_исключительно) в UTC.
     """
-    until = floor_15m_utc(as_utc(until))
-    seen = {floor_15m_utc(as_utc(t)) for t in slot_opens}
+    until = _on_grid(until)
+    seen = {_on_grid(t) for t in slot_opens}
     if not seen:
         return []
-    grid_start = bucket_start(min(seen), TF.M15)
+    grid_start = min(seen)
     grid: list[datetime] = []
     cur = grid_start
-    while cur <= until:
+    while cur < until:
         grid.append(cur)
         cur += timedelta(minutes=15)
     gaps: list[tuple[datetime, datetime]] = []
@@ -215,7 +226,10 @@ class Slot15:
     v: Optional[D] = None
 
     def __post_init__(self) -> None:
-        t = floor_15m_utc(as_utc(self.open_ts))
+        t = as_utc(self.open_ts)
+        # Проверка сетки до конверсии: округление метки запрещено (2.1 п.1).
+        if t != floor_15m_utc(t):
+            raise ValueError("RZ_SLOT_TIME")
         object.__setattr__(self, "open_ts", t)
         for name in ("o", "h", "l", "c"):
             val = getattr(self, name)
@@ -231,7 +245,12 @@ class Slot15:
 
 @dataclass(frozen=True)
 class BucketClose:
-    """Итог закрытой корзины одного ТФ (неизменяемый)."""
+    """Итог закрытой корзины одного ТФ (неизменяемый).
+
+    Несёт полный OHLCV, а не только счётчики: O первого слота, max H,
+    min L, C последнего, ненормированную сумму V (неизвестный объём даёт
+    None, а не ноль), число слотов, первую и последнюю метки и качество.
+    """
     tf: TF
     start: datetime
     end: datetime
@@ -242,6 +261,11 @@ class BucketClose:
     last_seen_open_utc: Optional[datetime]
     gap_count: int = 0
     gap_runs: tuple = ()
+    o: Optional[D] = None
+    h: Optional[D] = None
+    l: Optional[D] = None
+    c: Optional[D] = None
+    v: Optional[D] = None
 
 
 @dataclass
@@ -251,11 +275,20 @@ class TimeGapsState:
 
     cfg: RangeZoneConfig
     run: int = 0
-    present_slots: dict = field(default_factory=dict)   # key -> set(open_ts)
+    present_slots: dict = field(default_factory=dict)   # key -> set(Slot15)
     missing_slots: dict = field(default_factory=dict)   # key -> set(open_ts)
     bucket_first: dict = field(default_factory=dict)
     bucket_last: dict = field(default_factory=dict)
     bucket_reset: dict = field(default_factory=dict)
+    # Начало наблюдения: слот или метка первого вызова. Корзины,
+    # начавшиеся раньше, — обрезка источника, а не пропуски (2.1 п.2).
+    obs_start: Optional[datetime] = None
+    # Курсор T и подпись последнего слота — для идемпотентности
+    # точного повтора и обнаружения конфликта (2.1 п.1).
+    _last_T: Optional[datetime] = field(default=None, init=False,
+                                        repr=False, compare=False)
+    _last_slot: Optional[tuple] = field(default=None, init=False,
+                                        repr=False, compare=False)
 
     @staticmethod
     def _key(tf: TF, start: datetime) -> tuple:
@@ -264,33 +297,46 @@ class TimeGapsState:
     def on_slot(self, T: datetime, slot: Optional[Slot15]) -> tuple:
         """Один вызов на границу 15m. slot=None — слот потерян.
 
-        Возвращает (run, resets, closed_buckets). Пропуск последней 15m не
-        отменяет календарное закрытие дня/недели: корзина закрывается по
-        границе start+duration <= T независимо от наличия слота.
+        Возвращает (run, resets, closed_buckets) — изменения этого вызова.
+        Точный повтор, включая повтор пропуска, ничего не меняет и не
+        порождает новых корзин; действительно изменённый повтор того же T —
+        конфликт, блокирующий сегмент. Пропуск последней 15m не отменяет
+        календарное закрытие дня/недели: корзина закрывается по границе
+        start+duration <= T независимо от наличия слота.
         """
-        T = floor_15m_utc(as_utc(T))
+        # Проверка UTC, сетки и дублей до изменения состояния (2.1 п.1).
+        T = _on_grid(T)
         slot_ok = slot is not None
+        sig: Optional[tuple] = None
         if slot_ok:
             if slot.open_ts + timedelta(minutes=15) != T:
                 raise ValueError("RZ_SLOT_TIME")
+            sig = (slot.o, slot.h, slot.l, slot.c, slot.v)
+        if self._last_T is not None:
+            if T == self._last_T:
+                if sig != self._last_slot:
+                    raise ValueError("RZ_SLOT_CONFLICT")
+                return (self.run, (), ())
+            if T < self._last_T:
+                raise ValueError("RZ_TIME_ORDER")
+        self._last_T, self._last_slot = T, sig
+
+        anchor = slot.open_ts if slot_ok else T - timedelta(minutes=15)
+        if self.obs_start is None:
+            self.obs_start = anchor
 
         self.run, resets = advance_missing_run(self.run, slot_ok, self.cfg)
-
-        if slot_ok:
-            anchor = slot.open_ts
-        else:
-            anchor = T - timedelta(minutes=15)
 
         # Накопление слота во всех корзинах, содержащих его открытие.
         for tf in _SLOTTED:
             key = self._key(tf, bucket_start(anchor, tf))
-            bucket = (self.present_slots if slot_ok
-                      else self.missing_slots)
-            bucket.setdefault(key, set()).add(anchor)
             if slot_ok:
+                self.present_slots.setdefault(key, set()).add(slot)
                 if key not in self.bucket_first:
                     self.bucket_first[key] = anchor
                 self.bucket_last[key] = anchor
+            else:
+                self.missing_slots.setdefault(key, set()).add(anchor)
 
         # Сбросы пороговых серий — ко всей затронутой корзине.
         for tf in resets:
@@ -306,28 +352,48 @@ class TimeGapsState:
                 start = key[1]
                 if bucket_end(start, tf) > T:
                     continue
-                present = len(self.present_slots.get(key, ()))
+                slots = sorted(self.present_slots.get(key, ()),
+                               key=lambda s: s.open_ts)
                 reset = bool(self.bucket_reset.pop(key, False))
                 self.missing_slots.pop(key, None)
+                first_seen = self.bucket_first.get(key)
+                last_seen = self.bucket_last.get(key)
+                self.present_slots.pop(key, None)
+                self.bucket_first.pop(key, None)
+                self.bucket_last.pop(key, None)
+                # Обрезанная левая граница источника не создаёт
+                # искусственной корзины (2.1 п.2).
+                if self.obs_start is not None and start < self.obs_start:
+                    continue
+                present = len(slots)
                 quality = classify_bucket(tf, present, True, reset, self.cfg)
                 gap_runs: tuple = ()
                 gap_count = 0
                 if tf in _GAP_TF:
                     grid = set(slot_grid(start, tf))
-                    absent = sorted(grid - self.present_slots.get(key, set()))
+                    absent = sorted(grid - {s.open_ts for s in slots})
                     gap_count = len(absent)
                     gap_runs = _runs(absent)
+                if slots:
+                    o = slots[0].o
+                    hi = max(s.h for s in slots)
+                    lo = min(s.l for s in slots)
+                    c = slots[-1].c
+                    # Сумма без масштабирования; неизвестный объём любой
+                    # свечи делает сумму неизвестной, а не нулём.
+                    v = (sum((s.v for s in slots), D(0))
+                         if all(s.v is not None for s in slots) else None)
+                else:
+                    o = hi = lo = c = v = None
                 bc = BucketClose(
                     tf=tf, start=start, end=bucket_end(start, tf),
                     present=present, quality=quality,
                     reset_in_bucket=reset,
-                    first_seen_open_utc=self.bucket_first.get(key),
-                    last_seen_open_utc=self.bucket_last.get(key),
+                    first_seen_open_utc=first_seen,
+                    last_seen_open_utc=last_seen,
                     gap_count=gap_count, gap_runs=gap_runs,
+                    o=o, h=hi, l=lo, c=c, v=v,
                 )
-                self.present_slots.pop(key, None)
-                self.bucket_first.pop(key, None)
-                self.bucket_last.pop(key, None)
                 closed_now.append(bc)
         return self.run, tuple(resets), tuple(closed_now)
 

@@ -44,11 +44,16 @@ rz = _load_rz_isolated()
 D = __import__("decimal").Decimal
 CFG = rz.RangeZoneConfig(tick_size=D("0.01"))
 
+BASE = rz.utc(2026, 1, 5, 0, 0)
+# Индекс слота 1h от 01.01.1970 UTC: open(490992) = 2026-01-05 00:00.
+# Бары обязаны быть согласованы индекс/время — события зон пишут
+# observed_idx=bar.idx и observed_at=open(observed_idx)+duration (2.1 п.5).
+BASE_IDX = 490992
+
 
 def make_bars(n=22):
     """Синтетический ряд 1h: нога вверх, пробой, откат, пробой вниз."""
     out = []
-    base = rz.utc(2026, 1, 5, 0, 0)
     for i in range(n):
         if i <= 9:
             o, h, l, c = D("100"), D("103"), D("99.5"), D("102")
@@ -60,17 +65,19 @@ def make_bars(n=22):
             o, h, l, c = D("111"), D("111.5"), D("94"), D("94.5")   # break low
         else:
             o, h, l, c = D("94.5"), D("96"), D("94"), D("95")
-        out.append(rz.Bar(symbol="BTC/USDT", tf=rz.TF.H1, idx=i,
-                          open_ts=base + timedelta(hours=i),
+        out.append(rz.Bar(symbol="BTC/USDT", tf=rz.TF.H1, idx=BASE_IDX + i,
+                          open_ts=BASE + timedelta(hours=i),
                           o=o, h=h, l=l, c=c, v=D("10"),
                           present_15m=4))
     return out
 
 
 BARS = make_bars()
-EPISODE = (rz.AnchorEpisode(t=5, extreme_idx=4, extreme_price=D("95"),
+# Эпизоды опоры — в той же индексной шкале, что и бары.
+EPISODE = (rz.AnchorEpisode(t=BASE_IDX + 5, extreme_idx=BASE_IDX + 4,
+                            extreme_price=D("95"),
                             kind="fvg", fill=D("0.3")),)
-FUTURE = rz.Bar(symbol="BTC/USDT", tf=rz.TF.H1, idx=999,
+FUTURE = rz.Bar(symbol="BTC/USDT", tf=rz.TF.H1, idx=BASE_IDX + 648,
                 open_ts=rz.utc(2026, 2, 1, 0, 0),
                 o=D("1000000"), h=D("2000000"), l=D("1"),
                 c=D("1500000"), v=D("999999999"), present_15m=4)
@@ -102,13 +109,14 @@ def test_prefix_run_equals_full_run_up_to_t():
     full_events, full_snaps = run(BARS)
     for t in (10, 11, 12, 13, 14, 15, 18, 21):
         prefix_events, prefix_snaps = run(BARS[:t + 1])
-        full_to_t = [ev_key(e) for e in full_events if e.idx <= t]
+        full_to_t = [ev_key(e) for e in full_events
+                     if e.idx <= BASE_IDX + t]
         prefix_to_t = [ev_key(e) for e in prefix_events]
         assert full_to_t == prefix_to_t, f"T={t}"
         # Снимки до T идентичны (старые версии не меняются).
         assert full_snaps[:t + 1] == prefix_snaps, f"T={t}"
         # Ни одно событие префикса не ссылается на индекс > T.
-        assert all(e.idx <= t for e in prefix_events)
+        assert all(e.idx <= BASE_IDX + t for e in prefix_events)
 
 
 def test_future_extreme_candle_changes_nothing_before_t():
@@ -118,7 +126,8 @@ def test_future_extreme_candle_changes_nothing_before_t():
     with_future_events, with_future_snaps = run(seq_with_future)
     for t in (10, 12, 14, 21):
         _, prefix_snaps = run(BARS[:t + 1])
-        wft = [ev_key(e) for e in with_future_events if e.idx <= t]
+        wft = [ev_key(e) for e in with_future_events
+               if e.idx <= BASE_IDX + t]
         pf = [ev_key(e) for e in run(BARS[:t + 1])[0]]
         assert wft == pf, f"T={t}"
         assert with_future_snaps[:t + 1] == prefix_snaps, f"T={t}"
@@ -141,7 +150,8 @@ def test_state_at_t_not_influenced_by_future():
 
 def test_fvg_causality_confirmation_bar():
     """FVG на баре i известно только с закрытия i+1: префикс, доходящий
-    до i+1, даёт тот же результат, что и полный ряд; префикс до i — нет."""
+    до i+1, даёт тот же результат, что и полный ряд; префикс до i — нет.
+    Тройка около i=5 перекрывается — FVG нет; настоящий зазор — есть."""
     full = make_bars(12)
     i = 5
     full_res = rz.detect_fvg(full, i, CFG)
@@ -149,6 +159,22 @@ def test_fvg_causality_confirmation_bar():
     prefix_short = rz.detect_fvg(full[:i + 1], i, CFG)    # до i включительно
     assert prefix_conf == full_res
     assert prefix_short is None                           # ещё неизвестно
+    # Около i=5 тройка перекрывается: ложного FVG из сортировки цен нет.
+    assert full_res is None
+    # Настоящий зазор (L[2] > H[0]) даёт непустой FVG с той же
+    # причинностью по закрытию i+1.
+    def b(idx, o, h, l, c):
+        return rz.Bar(symbol="BTC/USDT", tf=rz.TF.H1, idx=idx,
+                      open_ts=BASE + timedelta(hours=idx),
+                      o=D(o), h=D(h), l=D(l), c=D(c), v=D("10"),
+                      present_15m=4)
+    triple = [b(0, "100", "103", "99.5", "102"),
+              b(1, "102", "106", "101.5", "105.5"),
+              b(2, "105.6", "108", "104.5", "107.5")]
+    got = rz.detect_fvg(triple, 1, CFG, atr=D("1"))
+    assert got == (D("103"), D("104.5"))
+    assert rz.detect_fvg(triple[:3], 1, CFG, atr=D("1")) == got
+    assert rz.detect_fvg(triple[:2], 1, CFG, atr=D("1")) is None
 
 
 def test_fractal_causality_right_bars():
@@ -200,16 +226,19 @@ def test_time_gaps_prefix_equivalence():
 
 def test_zone_engine_prefix_equivalence():
     """Автомат зон: шаги до T на префиксе равны шагам полного прохода."""
+    # Согласованные индексы: observed закрытие 00:00 -> слот 490991,
+    # первая активная — первый бар ряда (490992).
     zone = rz.ZoneObject(
-        symbol="BTC/USDT", tf=rz.TF.H1, created_idx=0, observed_idx=0,
+        symbol="BTC/USDT", tf=rz.TF.H1, created_idx=BASE_IDX - 1,
+        observed_idx=BASE_IDX - 1,
         observed_at_utc=rz.utc(2026, 1, 5, 0),
         as_of_utc=rz.utc(2026, 1, 5, 0), segment_id="seg",
         config_hash="h", zone_id="z1", role_version=1,
         origin_kind=rz.ZoneKind.OB, zone_kind=rz.ZoneKind.OB,
         side=rz.Side.LONG, state=rz.ZoneState.ACTIVE,
         lo=D("95"), hi=D("97"), anchor_ref_ts=rz.utc(2026, 1, 5, 0),
-        source_indices=(1,), range_ref=None, first_active_idx=0,
-        expires_idx=500, test_no=0, test_start=None,
+        source_indices=(1,), range_ref=None, first_active_idx=BASE_IDX,
+        expires_idx=BASE_IDX + 500, test_no=0, test_start=None,
         deviation_start=None, extreme=None, frozen_atr=D("2"),
         break_run=0, break_idx=None, rearmed=False)
 
@@ -251,6 +280,6 @@ def test_events_reference_only_past_indices():
     """Каждое событие опирается только на индексы <= собственного idx."""
     events, _ = run(BARS + [FUTURE])
     for e in events:
-        assert e.idx <= 21 or e.idx == 999
+        assert e.idx <= BARS[-1].idx or e.idx == FUTURE.idx
         # Версия события не больше финальной на момент его выпуска.
         assert e.version >= 1

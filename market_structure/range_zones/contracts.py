@@ -485,7 +485,10 @@ class RangeZoneConfig:
             if isinstance(val, D) and not val.is_finite():
                 raise ValueError("RZ_BAD_TYPE")
             allowed = MATRIX_ALLOWED.get(name)
-            if allowed is not None and val not in allowed:
+            if allowed is not None and not any(
+                    type(val) is type(a) and val == a for a in allowed):
+                # Строгое сравнение типов: bool не равен Decimal-нулю
+                # и bool не равен целому (A01).
                 raise ValueError("RZ_BAD_VALUE")
 
     # -- противоречия из таблицы раздела 2.1
@@ -734,6 +737,15 @@ class FilterDecision(Stamp):
 
 _FULL_TF = {TF.M15: 1, TF.H1: 4, TF.H4: 16}
 _PARTIAL_TF = {TF.D1: 96, TF.W1: 672}
+# Минимальная полнота старшего ТФ (фиксирована RZ_GAP_POLICY как 0.95):
+# ниже порога бар не создаётся (2.1 п.3).
+_HTF_MIN_COMPLETENESS = D("0.95")
+
+
+def _slot_open(idx: int, tf: TF) -> datetime:
+    """Открытие слота по его индексу: 01.01.1970 UTC, для W1 — 05.01.1970."""
+    start = WEEK_EPOCH_UTC if tf is TF.W1 else EPOCH_UTC
+    return start + TF_DURATION[tf] * idx
 
 
 def validate_bar(b: "Bar") -> None:
@@ -754,6 +766,8 @@ def validate_bar(b: "Bar") -> None:
             raise ValueError("RZ_BAD_VOLUME")
     if type(b.present_15m) is not int:
         raise ValueError("RZ_BAD_SLOT_COUNT")
+    if type(b.partial_htf_bucket) is not bool:
+        raise ValueError("RZ_BAD_TYPE")
     if tf in _FULL_TF:
         if b.present_15m != _FULL_TF[tf]:
             raise ValueError("RZ_BAD_SLOT_COUNT")
@@ -763,6 +777,9 @@ def validate_bar(b: "Bar") -> None:
         expected = _PARTIAL_TF[tf]
         if not 0 <= b.present_15m <= expected:
             raise ValueError("RZ_BAD_SLOT_COUNT")
+        # Порог полноты важнее флага: ниже 95% бара нет вовсе (A01).
+        if D(b.present_15m) < D(expected) * _HTF_MIN_COMPLETENESS:
+            raise ValueError("RZ_HTF_INSUFFICIENT")
         if b.present_15m < expected and not b.partial_htf_bucket:
             raise ValueError("RZ_PARTIAL_REQUIRED")
         if b.present_15m == expected and b.partial_htf_bucket:
@@ -774,7 +791,7 @@ def validate_bar(b: "Bar") -> None:
 def validate_stamp(s: "Stamp") -> None:
     if not isinstance(s.symbol, str) or not s.symbol:
         raise ValueError("RZ_BAD_SYMBOL")
-    TF(s.tf)
+    tf = TF(s.tf)
     if type(s.created_idx) is not int or type(s.observed_idx) is not int:
         raise ValueError("RZ_BAD_INDEX")
     if not (0 <= s.created_idx <= s.observed_idx):
@@ -783,6 +800,10 @@ def validate_stamp(s: "Stamp") -> None:
     as_of = as_utc(s.as_of_utc)
     if observed_at > as_of:
         raise ValueError("RZ_TIME_ORDER")
+    # Наблюдаемое время — обязательно закрытие слота observed_idx (2.1 п.5):
+    # observed_at == open(observed_idx)+duration(tf) <= as_of.
+    if observed_at != _slot_open(s.observed_idx, tf) + TF_DURATION[tf]:
+        raise ValueError("RZ_INDEX_TIME_MISMATCH")
     if not isinstance(s.segment_id, str) or not s.segment_id:
         raise ValueError("RZ_BAD_SEGMENT")
     if not isinstance(s.config_hash, str) or not s.config_hash:
@@ -800,12 +821,17 @@ _UNFINISHED = {
 def validate_snapshot(s: "RangeSnapshot") -> None:
     if type(s.version) is not int or s.version < 1:
         raise ValueError("RZ_BAD_VERSION")
-    RangeState(s.state)
-    if s.side is not None:
-        Side(s.side)
-    if s.transition is not None:
-        Interaction(s.transition)
+    # Строгие типы перечислений: строка не должна миновать ветвь ACTIVE
+    # через discarded-конверсию (A01).
+    if type(s.state) is not RangeState:
+        raise ValueError("RZ_BAD_TYPE")
+    if s.side is not None and type(s.side) is not Side:
+        raise ValueError("RZ_BAD_TYPE")
+    if s.transition is not None and type(s.transition) is not Interaction:
+        raise ValueError("RZ_BAD_TYPE")
     if s.state is RangeState.ACTIVE:
+        if s.side is None:
+            raise ValueError("RZ_RANGE_SIDE_REQUIRED")
         if s.dr_low is None or s.dr_high is None:
             raise ValueError("RZ_RANGE_BOUNDS_REQUIRED")
     if s.dr_low is not None or s.dr_high is not None:
@@ -829,10 +855,16 @@ def validate_snapshot(s: "RangeSnapshot") -> None:
 
 
 def validate_zone(z: "ZoneObject") -> None:
-    ZoneKind(z.origin_kind)
-    ZoneKind(z.zone_kind)
-    Side(z.side)
-    ZoneState(z.state)
+    # Строгие типы перечислений до геометрии: строка "LEVEL" не минует
+    # проверку нулевой ширины через in (A01).
+    if type(z.origin_kind) is not ZoneKind:
+        raise ValueError("RZ_BAD_TYPE")
+    if type(z.zone_kind) is not ZoneKind:
+        raise ValueError("RZ_BAD_TYPE")
+    if type(z.side) is not Side:
+        raise ValueError("RZ_BAD_TYPE")
+    if type(z.state) is not ZoneState:
+        raise ValueError("RZ_BAD_TYPE")
     if not isinstance(z.lo, D) or not isinstance(z.hi, D):
         raise ValueError("RZ_DECIMAL_REQUIRED")
     if not (z.lo.is_finite() and z.hi.is_finite()):

@@ -1,0 +1,182 @@
+{
+  "datasets": [
+    {
+      "as_of_utc": "2026-12-21T15:15:00.031173+00:00",
+      "exchange": "binance",
+      "file": {
+        "bytes": 4026674,
+        "sha256": "24d6e4237a1ff3517ddd1c50375c7f3a48a48a314cd8c083317fc8554c3bfa4f"
+      },
+      "gaps": [],
+      "issues": [],
+      "manifest_path": "../../ohlcv_cache/BTC_USDT_swap_15m.parquet.manifest.json",
+      "market_type": "swap",
+      "path": "../../ohlcv_cache/BTC_USDT_swap_15m.parquet",
+      "price_kind": "last",
+      "range": {
+        "bars": 117317,
+        "end": "2026-12-21T15:00:00+00:00",
+        "start": "2023-08-17T14:00:00+00:00"
+      },
+      "source": "update_history",
+      "status": "READY",
+      "step": {
+        "estimated": true,
+        "tick_effective_from": "2023-08-17T14:00:00+00:00",
+        "tick_size": "0.1",
+        "tick_source": "warmup_min_delta",
+        "warmup_prefix": {
+          "bars": 916,
+          "end_utc": "2023-08-27T03:00:00+00:00",
+          "sha256": "01abaec7a2c2bcf7d979fac5a6f960675e5f427cf0d88194adef7a1e37a1af77",
+          "start_utc": "2023-08-17T14:00:00+00:00"
+        }
+      },
+      "symbol": "BTC/USDT",
+      "timeframe": "15m",
+      "volume": {
+        "kind": "trades",
+        "provenance_ref": "backtest/cache_ohlcv.py:update_history->data/exchange_client; binance swap USDⓈ-M kline field=volume; https://developers.binance.com/docs/derivatives/usds-margined-futures/market-data/rest-api/Kline-Candlestick-Data",
+        "shares": {
+          "known": "1.000000",
+          "rows": 116401,
+          "unknown": "0.000000",
+          "zero": "0.000000",
+          "zero_count": 0
+        },
+        "unit": "base_asset"
+      }
+    },
+    {
+      "as_of_utc": "2026-12-21T15:15:01.053434+00:00",
+      "exchange": "binance",
+      "file": {
+        "bytes": 3803730,
+        "sha256": "65eb4c7042a6718d8efe81bcf9bb5ab10657059721f38bfbe7f7fe3c1c52cbf2"
+      },
+      "gaps": [],
+      "issues": [],
+      "manifest_path": "../../ohlcv_cache/ETH_USDT_swap_15m.parquet.manifest.json",
+      "market_type": "swap",
+      "path": "../../ohlcv_cache/ETH_USDT_swap_15m.parquet",
+      "price_kind": "last",
+      "range": {
+        "bars": 117317,
+        "end": "2026-12-21T15:00:00+00:00",
+        "start": "2023-08-17T14:00:00+00:00"
+      },
+      "source": "update_history",
+      "status": "READY",
+      "step": {
+        "estimated": true,
+        "tick_effective_from": "2023-08-17T14:00:00+00:00",
+        "tick_size": "0.01",
+        "tick_source": "warmup_min_delta",
+        "warmup_prefix": {
+          "bars": 916,
+          "end_utc": "2023-08-27T03:00:00+00:00",
+          "sha256": "263544c691f0506f5ab0f135f06ed8d3cdf36b50bd97c4d6788a13b0d91445e7",
+          "start_utc": "2023-08-17T14:00:00+00:00"
+        }
+      },
+      "symbol": "ETH/USDT",
+      "timeframe": "15m",
+      "volume": {
+        "kind": "trades",
+        "provenance_ref": "backtest/cache_ohlcv.py:update_history->data/exchange_client; binance swap USDⓈ-M kline field=volume; https://developers.binance.com/docs/derivatives/usds-margined-futures/market-data/rest-api/Kline-Candlestick-Data",
+        "shares": {
+          "known": "1.000000",
+          "rows": 116401,
+          "unknown": "0.000000",
+          "zero": "0.000000",
+          "zero_count": 0
+        },
+        "unit": "base_asset"
+      }
+    },
+    {
+      "as_of_utc": "2026-12-21T15:15:02.328432+00:00",
+      "exchange": "binance",
+      "file": {
+        "bytes": 3042587,
+        "sha256": "64cbb4a1b86d1379e78d036eace1a3b0f257eb2f5c8e33cfb2224aad5b11c2cb"
+      },
+      "gaps": [],
+      "issues": [],
+      "manifest_path": "../../ohlcv_cache/SOL_USDT_swap_15m.parquet.manifest.json",
+      "market_type": "swap",
+      "path": "../../ohlcv_cache/SOL_USDT_swap_15m.parquet",
+      "price_kind": "last",
+      "range": {
+        "bars": 117317,
+        "end": "2026-12-21T15:00:00+00:00",
+        "start": "2023-08-17T14:00:00+00:00"
+      },
+      "source": "update_history",
+      "status": "READY",
+      "step": {
+        "estimated": true,
+        "tick_effective_from": "2023-08-17T14:00:00+00:00",
+        "tick_size": "0.001",
+        "tick_source": "warmup_min_delta",
+        "warmup_prefix": {
+          "bars": 916,
+          "end_utc": "2023-08-27T03:00:00+00:00",
+          "sha256": "17322f7506ea0b8b00481dcf6c2da77cdce393656988a4ef5ac667b4b3c1c836",
+          "start_utc": "2023-08-17T14:00:00+00:00"
+        }
+      },
+      "symbol": "SOL/USDT",
+      "timeframe": "15m",
+      "volume": {
+        "kind": "trades",
+        "provenance_ref": "backtest/cache_ohlcv.py:update_history->data/exchange_client; binance swap USDⓈ-M kline field=volume; https://developers.binance.com/docs/derivatives/usds-margined-futures/market-data/rest-api/Kline-Candlestick-Data",
+        "shares": {
+          "known": "1.000000",
+          "rows": 116401,
+          "unknown": "0.000000",
+          "zero": "0.000000",
+          "zero_count": 0
+        },
+        "unit": "base_asset"
+      }
+    }
+  ],
+  "issues": [
+    {
+      "code": "RZ_INSTRUMENT_SPEC_ABSENT",
+      "detail": "спецификация свойств инструментов не передана: тик оценивается на прогреве (estimated=true) и не переносится в T1",
+      "path": "rz_t0.json",
+      "severity": "warning"
+    }
+  ],
+  "schema_version": 1,
+  "selection_rule": {
+    "kinds": [
+      "plain_dr",
+      "stretch_or_break",
+      "coinciding_zones",
+      "deviation_reclaim",
+      "break_retest"
+    ],
+    "per_symbol": 5,
+    "rule": "first_suitable_non_repeating_after_warmup",
+    "total": 15
+  },
+  "status": "READY",
+  "symbols": [
+    "BTC/USDT",
+    "ETH/USDT",
+    "SOL/USDT"
+  ],
+  "warmup": {
+    "bars": 916,
+    "composition": "W1 bucket 672 + H4 ATR(14) x 16 + volume SMA(20)",
+    "end_utc": "2023-08-27T03:00:00+00:00",
+    "start_utc": "2023-08-17T14:00:00+00:00"
+  },
+  "window": {
+    "end_utc": "2026-12-21T15:15:00+00:00",
+    "start_utc": "2023-08-27T03:00:00+00:00"
+  }
+}

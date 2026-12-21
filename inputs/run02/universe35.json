@@ -1,0 +1,2223 @@
+{
+  "composition_source": {
+    "path": "reports/dealing_range/H-002_mode_b_1d.json",
+    "sha256": "a5617066342000122c39c9054385faebde81eecc2bd5ccd270fe013f9e96bd10"
+  },
+  "datasets": [
+    {
+      "as_of_utc": "2026-12-21T15:15:24.926044+00:00",
+      "exchange": "binance",
+      "file": {
+        "bytes": 4612444,
+        "sha256": "64215683985cb4b15119fad91497a4cdabc98639071bcfd73f11239091c344e7"
+      },
+      "gaps": [],
+      "issues": [
+        {
+          "code": "RZ_WARMUP_SHORT",
+          "detail": "строк прогрева 908 < 916",
+          "path": "ohlcv_cache/1000PEPE_USDT_swap_15m.parquet",
+          "severity": "warning"
+        }
+      ],
+      "manifest_path": "../../ohlcv_cache/1000PEPE_USDT_swap_15m.parquet.manifest.json",
+      "market_type": "swap",
+      "path": "../../ohlcv_cache/1000PEPE_USDT_swap_15m.parquet",
+      "price_kind": "last",
+      "range": {
+        "bars": 117309,
+        "end": "2026-12-21T15:00:00+00:00",
+        "start": "2023-08-17T16:00:00+00:00"
+      },
+      "source": "update_history",
+      "status": "READY",
+      "step": {
+        "estimated": true,
+        "tick_effective_from": "2023-08-17T14:00:00+00:00",
+        "tick_size": "1E-7",
+        "tick_source": "warmup_min_delta",
+        "warmup_prefix": {
+          "bars": 908,
+          "end_utc": "2023-08-27T03:00:00+00:00",
+          "sha256": "3dc8707eb2547968a12ffadd70ad16ab24451a8eb54a093bba2e9c1886d6205a",
+          "start_utc": "2023-08-17T14:00:00+00:00"
+        }
+      },
+      "symbol": "1000PEPE/USDT",
+      "timeframe": "15m",
+      "volume": {
+        "kind": "trades",
+        "provenance_ref": "backtest/cache_ohlcv.py:update_history->data/exchange_client; binance swap USDⓈ-M kline field=volume; https://developers.binance.com/docs/derivatives/usds-margined-futures/market-data/rest-api/Kline-Candlestick-Data",
+        "shares": {
+          "known": "1.000000",
+          "rows": 116401,
+          "unknown": "0.000000",
+          "zero": "0.000000",
+          "zero_count": 0
+        },
+        "unit": "base_asset"
+      }
+    },
+    {
+      "as_of_utc": "2026-12-21T15:15:29.507853+00:00",
+      "exchange": "binance",
+      "file": {
+        "bytes": 2417134,
+        "sha256": "0e58becf5acda192fe257ecd0a42f5e10064434b4607740aca7d690f69aa4caf"
+      },
+      "gaps": [],
+      "issues": [
+        {
+          "code": "RZ_WARMUP_SHORT",
+          "detail": "строк прогрева 908 < 916",
+          "path": "ohlcv_cache/AAVE_USDT_swap_15m.parquet",
+          "severity": "warning"
+        }
+      ],
+      "manifest_path": "../../ohlcv_cache/AAVE_USDT_swap_15m.parquet.manifest.json",
+      "market_type": "swap",
+      "path": "../../ohlcv_cache/AAVE_USDT_swap_15m.parquet",
+      "price_kind": "last",
+      "range": {
+        "bars": 117309,
+        "end": "2026-12-21T15:00:00+00:00",
+        "start": "2023-08-17T16:00:00+00:00"
+      },
+      "source": "update_history",
+      "status": "READY",
+      "step": {
+        "estimated": true,
+        "tick_effective_from": "2023-08-17T14:00:00+00:00",
+        "tick_size": "0.01",
+        "tick_source": "warmup_min_delta",
+        "warmup_prefix": {
+          "bars": 908,
+          "end_utc": "2023-08-27T03:00:00+00:00",
+          "sha256": "f1e011d04c8d8c90807c37f0d6e05298b34c8b88b269f0fa99597b770bcfdb96",
+          "start_utc": "2023-08-17T14:00:00+00:00"
+        }
+      },
+      "symbol": "AAVE/USDT",
+      "timeframe": "15m",
+      "volume": {
+        "kind": "trades",
+        "provenance_ref": "backtest/cache_ohlcv.py:update_history->data/exchange_client; binance swap USDⓈ-M kline field=volume; https://developers.binance.com/docs/derivatives/usds-margined-futures/market-data/rest-api/Kline-Candlestick-Data",
+        "shares": {
+          "known": "1.000000",
+          "rows": 116401,
+          "unknown": "0.000000",
+          "zero": "0.000000",
+          "zero_count": 0
+        },
+        "unit": "base_asset"
+      }
+    },
+    {
+      "as_of_utc": "2026-12-21T15:15:04.724032+00:00",
+      "exchange": "binance",
+      "file": {
+        "bytes": 2424091,
+        "sha256": "cba33ea6c0c3b24ede13174572066fe39be13da73ddf9ff26539f612299d59ba"
+      },
+      "gaps": [],
+      "issues": [
+        {
+          "code": "RZ_WARMUP_SHORT",
+          "detail": "строк прогрева 910 < 916",
+          "path": "ohlcv_cache/ADA_USDT_swap_15m.parquet",
+          "severity": "warning"
+        }
+      ],
+      "manifest_path": "../../ohlcv_cache/ADA_USDT_swap_15m.parquet.manifest.json",
+      "market_type": "swap",
+      "path": "../../ohlcv_cache/ADA_USDT_swap_15m.parquet",
+      "price_kind": "last",
+      "range": {
+        "bars": 117311,
+        "end": "2026-12-21T15:00:00+00:00",
+        "start": "2023-08-17T15:30:00+00:00"
+      },
+      "source": "update_history",
+      "status": "READY",
+      "step": {
+        "estimated": true,
+        "tick_effective_from": "2023-08-17T14:00:00+00:00",
+        "tick_size": "0.0001",
+        "tick_source": "warmup_min_delta",
+        "warmup_prefix": {
+          "bars": 910,
+          "end_utc": "2023-08-27T03:00:00+00:00",
+          "sha256": "1b622d30e59cb1b7ebc3dc5bbdc812bf262261b7a910e7d6f3ff73fc97383141",
+          "start_utc": "2023-08-17T14:00:00+00:00"
+        }
+      },
+      "symbol": "ADA/USDT",
+      "timeframe": "15m",
+      "volume": {
+        "kind": "trades",
+        "provenance_ref": "backtest/cache_ohlcv.py:update_history->data/exchange_client; binance swap USDⓈ-M kline field=volume; https://developers.binance.com/docs/derivatives/usds-margined-futures/market-data/rest-api/Kline-Candlestick-Data",
+        "shares": {
+          "known": "1.000000",
+          "rows": 116401,
+          "unknown": "0.000000",
+          "zero": "0.000000",
+          "zero_count": 0
+        },
+        "unit": "base_asset"
+      }
+    },
+    {
+      "as_of_utc": "2026-12-21T15:15:34.144286+00:00",
+      "exchange": "binance",
+      "file": {
+        "bytes": 2394664,
+        "sha256": "949def20a0b4c1e05d127e06ba251ffa8495b0e7f5dd0f851dbbc2781518bd95"
+      },
+      "gaps": [],
+      "issues": [
+        {
+          "code": "RZ_WARMUP_SHORT",
+          "detail": "строк прогрева 907 < 916",
+          "path": "ohlcv_cache/APE_USDT_swap_15m.parquet",
+          "severity": "warning"
+        },
+        {
+          "code": "RZ_TICK_GRID_LATE",
+          "detail": "первое нарушение кратности на idx=16473 ts=2024-02-05T06:30:00+00:00 price=1.3666 tick=0.001",
+          "path": "ohlcv_cache/APE_USDT_swap_15m.parquet",
+          "severity": "blocking"
+        },
+        {
+          "code": "RZ_TICK_UNKNOWN",
+          "detail": "тиковая спецификация не подтверждена",
+          "path": "ohlcv_cache/APE_USDT_swap_15m.parquet",
+          "severity": "blocking"
+        }
+      ],
+      "manifest_path": "../../ohlcv_cache/APE_USDT_swap_15m.parquet.manifest.json",
+      "market_type": "swap",
+      "path": "../../ohlcv_cache/APE_USDT_swap_15m.parquet",
+      "price_kind": "last",
+      "range": {
+        "bars": 117308,
+        "end": "2026-12-21T15:00:00+00:00",
+        "start": "2023-08-17T16:15:00+00:00"
+      },
+      "source": "update_history",
+      "status": "BLOCKED",
+      "step": {
+        "estimated": false,
+        "tick_effective_from": null,
+        "tick_size": null,
+        "tick_source": "unknown",
+        "warmup_prefix": {
+          "bars": 907,
+          "end_utc": "2023-08-27T03:00:00+00:00",
+          "sha256": "9b2e00edfec30a32bfad01c6104d79d8672dc0620ece142483dea350560fee14",
+          "start_utc": "2023-08-17T14:00:00+00:00"
+        }
+      },
+      "symbol": "APE/USDT",
+      "timeframe": "15m",
+      "volume": {
+        "kind": "trades",
+        "provenance_ref": "backtest/cache_ohlcv.py:update_history->data/exchange_client; binance swap USDⓈ-M kline field=volume; https://developers.binance.com/docs/derivatives/usds-margined-futures/market-data/rest-api/Kline-Candlestick-Data",
+        "shares": {
+          "known": "1.000000",
+          "rows": 116401,
+          "unknown": "0.000000",
+          "zero": "0.000000",
+          "zero_count": 0
+        },
+        "unit": "base_asset"
+      }
+    },
+    {
+      "as_of_utc": "2026-12-21T15:15:14.427013+00:00",
+      "exchange": "binance",
+      "file": {
+        "bytes": 3212446,
+        "sha256": "3af8fd7be41e4122a92eac8d0076638cd456b45357ca30b816ee42a2def24859"
+      },
+      "gaps": [],
+      "issues": [
+        {
+          "code": "RZ_WARMUP_SHORT",
+          "detail": "строк прогрева 909 < 916",
+          "path": "ohlcv_cache/APT_USDT_swap_15m.parquet",
+          "severity": "warning"
+        },
+        {
+          "code": "RZ_TICK_GRID_LATE",
+          "detail": "первое нарушение кратности на idx=38363 ts=2024-09-20T06:30:00+00:00 price=7.1609 tick=0.001",
+          "path": "ohlcv_cache/APT_USDT_swap_15m.parquet",
+          "severity": "blocking"
+        },
+        {
+          "code": "RZ_TICK_UNKNOWN",
+          "detail": "тиковая спецификация не подтверждена",
+          "path": "ohlcv_cache/APT_USDT_swap_15m.parquet",
+          "severity": "blocking"
+        }
+      ],
+      "manifest_path": "../../ohlcv_cache/APT_USDT_swap_15m.parquet.manifest.json",
+      "market_type": "swap",
+      "path": "../../ohlcv_cache/APT_USDT_swap_15m.parquet",
+      "price_kind": "last",
+      "range": {
+        "bars": 117310,
+        "end": "2026-12-21T15:00:00+00:00",
+        "start": "2023-08-17T15:45:00+00:00"
+      },
+      "source": "update_history",
+      "status": "BLOCKED",
+      "step": {
+        "estimated": false,
+        "tick_effective_from": null,
+        "tick_size": null,
+        "tick_source": "unknown",
+        "warmup_prefix": {
+          "bars": 909,
+          "end_utc": "2023-08-27T03:00:00+00:00",
+          "sha256": "b49442ab95590498b158a255672aea57693f390ab1289791ac35d91ac2e1b8f7",
+          "start_utc": "2023-08-17T14:00:00+00:00"
+        }
+      },
+      "symbol": "APT/USDT",
+      "timeframe": "15m",
+      "volume": {
+        "kind": "trades",
+        "provenance_ref": "backtest/cache_ohlcv.py:update_history->data/exchange_client; binance swap USDⓈ-M kline field=volume; https://developers.binance.com/docs/derivatives/usds-margined-futures/market-data/rest-api/Kline-Candlestick-Data",
+        "shares": {
+          "known": "1.000000",
+          "rows": 116401,
+          "unknown": "0.000000",
+          "zero": "0.000000",
+          "zero_count": 0
+        },
+        "unit": "base_asset"
+      }
+    },
+    {
+      "as_of_utc": "2026-12-21T15:15:19.083382+00:00",
+      "exchange": "binance",
+      "file": {
+        "bytes": 2877697,
+        "sha256": "db75c31697218e648723e3c40c4c30bedc41fea35f1223467e08059ba5637dd1"
+      },
+      "gaps": [],
+      "issues": [
+        {
+          "code": "RZ_WARMUP_SHORT",
+          "detail": "строк прогрева 909 < 916",
+          "path": "ohlcv_cache/ARB_USDT_swap_15m.parquet",
+          "severity": "warning"
+        },
+        {
+          "code": "RZ_TICK_GRID_LATE",
+          "detail": "первое нарушение кратности на idx=98651 ts=2026-06-10T06:30:00+00:00 price=0.07962 tick=0.0001",
+          "path": "ohlcv_cache/ARB_USDT_swap_15m.parquet",
+          "severity": "blocking"
+        },
+        {
+          "code": "RZ_TICK_UNKNOWN",
+          "detail": "тиковая спецификация не подтверждена",
+          "path": "ohlcv_cache/ARB_USDT_swap_15m.parquet",
+          "severity": "blocking"
+        }
+      ],
+      "manifest_path": "../../ohlcv_cache/ARB_USDT_swap_15m.parquet.manifest.json",
+      "market_type": "swap",
+      "path": "../../ohlcv_cache/ARB_USDT_swap_15m.parquet",
+      "price_kind": "last",
+      "range": {
+        "bars": 117310,
+        "end": "2026-12-21T15:00:00+00:00",
+        "start": "2023-08-17T15:45:00+00:00"
+      },
+      "source": "update_history",
+      "status": "BLOCKED",
+      "step": {
+        "estimated": false,
+        "tick_effective_from": null,
+        "tick_size": null,
+        "tick_source": "unknown",
+        "warmup_prefix": {
+          "bars": 909,
+          "end_utc": "2023-08-27T03:00:00+00:00",
+          "sha256": "55c161c39f11434c42f23b543b04bbcf0b966e0a25c01c0085ef4e4115703229",
+          "start_utc": "2023-08-17T14:00:00+00:00"
+        }
+      },
+      "symbol": "ARB/USDT",
+      "timeframe": "15m",
+      "volume": {
+        "kind": "trades",
+        "provenance_ref": "backtest/cache_ohlcv.py:update_history->data/exchange_client; binance swap USDⓈ-M kline field=volume; https://developers.binance.com/docs/derivatives/usds-margined-futures/market-data/rest-api/Kline-Candlestick-Data",
+        "shares": {
+          "known": "1.000000",
+          "rows": 116401,
+          "unknown": "0.000000",
+          "zero": "0.000000",
+          "zero_count": 0
+        },
+        "unit": "base_asset"
+      }
+    },
+    {
+      "as_of_utc": "2026-12-21T15:15:09.329548+00:00",
+      "exchange": "binance",
+      "file": {
+        "bytes": 2682882,
+        "sha256": "5a93f6f98595a0b51cfd445181dd7ab3fbda6d66ab27f8ce99fd022061f28c31"
+      },
+      "gaps": [],
+      "issues": [
+        {
+          "code": "RZ_WARMUP_SHORT",
+          "detail": "строк прогрева 910 < 916",
+          "path": "ohlcv_cache/ATOM_USDT_swap_15m.parquet",
+          "severity": "warning"
+        }
+      ],
+      "manifest_path": "../../ohlcv_cache/ATOM_USDT_swap_15m.parquet.manifest.json",
+      "market_type": "swap",
+      "path": "../../ohlcv_cache/ATOM_USDT_swap_15m.parquet",
+      "price_kind": "last",
+      "range": {
+        "bars": 117311,
+        "end": "2026-12-21T15:00:00+00:00",
+        "start": "2023-08-17T15:30:00+00:00"
+      },
+      "source": "update_history",
+      "status": "READY",
+      "step": {
+        "estimated": true,
+        "tick_effective_from": "2023-08-17T14:00:00+00:00",
+        "tick_size": "0.001",
+        "tick_source": "warmup_min_delta",
+        "warmup_prefix": {
+          "bars": 910,
+          "end_utc": "2023-08-27T03:00:00+00:00",
+          "sha256": "ee36c3868bd4afcad85ed63d9c1afa155c4b6ea9b7a7db92631b984caf1d1c51",
+          "start_utc": "2023-08-17T14:00:00+00:00"
+        }
+      },
+      "symbol": "ATOM/USDT",
+      "timeframe": "15m",
+      "volume": {
+        "kind": "trades",
+        "provenance_ref": "backtest/cache_ohlcv.py:update_history->data/exchange_client; binance swap USDⓈ-M kline field=volume; https://developers.binance.com/docs/derivatives/usds-margined-futures/market-data/rest-api/Kline-Candlestick-Data",
+        "shares": {
+          "known": "1.000000",
+          "rows": 116401,
+          "unknown": "0.000000",
+          "zero": "0.000000",
+          "zero_count": 0
+        },
+        "unit": "base_asset"
+      }
+    },
+    {
+      "as_of_utc": "2026-12-21T15:15:06.752197+00:00",
+      "exchange": "binance",
+      "file": {
+        "bytes": 2635937,
+        "sha256": "7e509536190b57bc4271a0d70ee206c79a656e61a7f8583d55a527c962c8b511"
+      },
+      "gaps": [],
+      "issues": [
+        {
+          "code": "RZ_WARMUP_SHORT",
+          "detail": "строк прогрева 910 < 916",
+          "path": "ohlcv_cache/AVAX_USDT_swap_15m.parquet",
+          "severity": "warning"
+        }
+      ],
+      "manifest_path": "../../ohlcv_cache/AVAX_USDT_swap_15m.parquet.manifest.json",
+      "market_type": "swap",
+      "path": "../../ohlcv_cache/AVAX_USDT_swap_15m.parquet",
+      "price_kind": "last",
+      "range": {
+        "bars": 117311,
+        "end": "2026-12-21T15:00:00+00:00",
+        "start": "2023-08-17T15:30:00+00:00"
+      },
+      "source": "update_history",
+      "status": "READY",
+      "step": {
+        "estimated": true,
+        "tick_effective_from": "2023-08-17T14:00:00+00:00",
+        "tick_size": "0.001",
+        "tick_source": "warmup_min_delta",
+        "warmup_prefix": {
+          "bars": 910,
+          "end_utc": "2023-08-27T03:00:00+00:00",
+          "sha256": "0b686523ddfb4efd8375ccdb42a5e75093b25404575cc39f12c0b199c54f88c7",
+          "start_utc": "2023-08-17T14:00:00+00:00"
+        }
+      },
+      "symbol": "AVAX/USDT",
+      "timeframe": "15m",
+      "volume": {
+        "kind": "trades",
+        "provenance_ref": "backtest/cache_ohlcv.py:update_history->data/exchange_client; binance swap USDⓈ-M kline field=volume; https://developers.binance.com/docs/derivatives/usds-margined-futures/market-data/rest-api/Kline-Candlestick-Data",
+        "shares": {
+          "known": "1.000000",
+          "rows": 116401,
+          "unknown": "0.000000",
+          "zero": "0.000000",
+          "zero_count": 0
+        },
+        "unit": "base_asset"
+      }
+    },
+    {
+      "as_of_utc": "2026-12-21T15:15:11.819197+00:00",
+      "exchange": "binance",
+      "file": {
+        "bytes": 3108230,
+        "sha256": "b06a33fdeec5f9690160a61930cd254abd930591b1dce06e8f2fecf9562701b1"
+      },
+      "gaps": [],
+      "issues": [
+        {
+          "code": "RZ_WARMUP_SHORT",
+          "detail": "строк прогрева 909 < 916",
+          "path": "ohlcv_cache/BCH_USDT_swap_15m.parquet",
+          "severity": "warning"
+        }
+      ],
+      "manifest_path": "../../ohlcv_cache/BCH_USDT_swap_15m.parquet.manifest.json",
+      "market_type": "swap",
+      "path": "../../ohlcv_cache/BCH_USDT_swap_15m.parquet",
+      "price_kind": "last",
+      "range": {
+        "bars": 117310,
+        "end": "2026-12-21T15:00:00+00:00",
+        "start": "2023-08-17T15:45:00+00:00"
+      },
+      "source": "update_history",
+      "status": "READY",
+      "step": {
+        "estimated": true,
+        "tick_effective_from": "2023-08-17T14:00:00+00:00",
+        "tick_size": "0.01",
+        "tick_source": "warmup_min_delta",
+        "warmup_prefix": {
+          "bars": 909,
+          "end_utc": "2023-08-27T03:00:00+00:00",
+          "sha256": "07f28c26b5b613b6ee3ab21d7bab4c11b22340fec55850b6ef6312a4613754d5",
+          "start_utc": "2023-08-17T14:00:00+00:00"
+        }
+      },
+      "symbol": "BCH/USDT",
+      "timeframe": "15m",
+      "volume": {
+        "kind": "trades",
+        "provenance_ref": "backtest/cache_ohlcv.py:update_history->data/exchange_client; binance swap USDⓈ-M kline field=volume; https://developers.binance.com/docs/derivatives/usds-margined-futures/market-data/rest-api/Kline-Candlestick-Data",
+        "shares": {
+          "known": "1.000000",
+          "rows": 116401,
+          "unknown": "0.000000",
+          "zero": "0.000000",
+          "zero_count": 0
+        },
+        "unit": "base_asset"
+      }
+    },
+    {
+      "as_of_utc": "2026-12-21T15:15:03.132753+00:00",
+      "exchange": "binance",
+      "file": {
+        "bytes": 2965505,
+        "sha256": "9b1825a54f9263597aa06457544c6762f4c48671ff6eb096f4813604cf84e8a4"
+      },
+      "gaps": [],
+      "issues": [
+        {
+          "code": "RZ_WARMUP_SHORT",
+          "detail": "строк прогрева 910 < 916",
+          "path": "ohlcv_cache/BNB_USDT_swap_15m.parquet",
+          "severity": "warning"
+        }
+      ],
+      "manifest_path": "../../ohlcv_cache/BNB_USDT_swap_15m.parquet.manifest.json",
+      "market_type": "swap",
+      "path": "../../ohlcv_cache/BNB_USDT_swap_15m.parquet",
+      "price_kind": "last",
+      "range": {
+        "bars": 117311,
+        "end": "2026-12-21T15:00:00+00:00",
+        "start": "2023-08-17T15:30:00+00:00"
+      },
+      "source": "update_history",
+      "status": "READY",
+      "step": {
+        "estimated": true,
+        "tick_effective_from": "2023-08-17T14:00:00+00:00",
+        "tick_size": "0.01",
+        "tick_source": "warmup_min_delta",
+        "warmup_prefix": {
+          "bars": 910,
+          "end_utc": "2023-08-27T03:00:00+00:00",
+          "sha256": "5bc8e697349936b3fd8e97bf862f1e3eae1526f66b174d174ed8d752fb8933b7",
+          "start_utc": "2023-08-17T14:00:00+00:00"
+        }
+      },
+      "symbol": "BNB/USDT",
+      "timeframe": "15m",
+      "volume": {
+        "kind": "trades",
+        "provenance_ref": "backtest/cache_ohlcv.py:update_history->data/exchange_client; binance swap USDⓈ-M kline field=volume; https://developers.binance.com/docs/derivatives/usds-margined-futures/market-data/rest-api/Kline-Candlestick-Data",
+        "shares": {
+          "known": "1.000000",
+          "rows": 116401,
+          "unknown": "0.000000",
+          "zero": "0.000000",
+          "zero_count": 0
+        },
+        "unit": "base_asset"
+      }
+    },
+    {
+      "as_of_utc": "2026-12-21T15:15:00.031173+00:00",
+      "exchange": "binance",
+      "file": {
+        "bytes": 4026674,
+        "sha256": "24d6e4237a1ff3517ddd1c50375c7f3a48a48a314cd8c083317fc8554c3bfa4f"
+      },
+      "gaps": [],
+      "issues": [],
+      "manifest_path": "../../ohlcv_cache/BTC_USDT_swap_15m.parquet.manifest.json",
+      "market_type": "swap",
+      "path": "../../ohlcv_cache/BTC_USDT_swap_15m.parquet",
+      "price_kind": "last",
+      "range": {
+        "bars": 117317,
+        "end": "2026-12-21T15:00:00+00:00",
+        "start": "2023-08-17T14:00:00+00:00"
+      },
+      "source": "update_history",
+      "status": "READY",
+      "step": {
+        "estimated": true,
+        "tick_effective_from": "2023-08-17T14:00:00+00:00",
+        "tick_size": "0.1",
+        "tick_source": "warmup_min_delta",
+        "warmup_prefix": {
+          "bars": 916,
+          "end_utc": "2023-08-27T03:00:00+00:00",
+          "sha256": "01abaec7a2c2bcf7d979fac5a6f960675e5f427cf0d88194adef7a1e37a1af77",
+          "start_utc": "2023-08-17T14:00:00+00:00"
+        }
+      },
+      "symbol": "BTC/USDT",
+      "timeframe": "15m",
+      "volume": {
+        "kind": "trades",
+        "provenance_ref": "backtest/cache_ohlcv.py:update_history->data/exchange_client; binance swap USDⓈ-M kline field=volume; https://developers.binance.com/docs/derivatives/usds-margined-futures/market-data/rest-api/Kline-Candlestick-Data",
+        "shares": {
+          "known": "1.000000",
+          "rows": 116401,
+          "unknown": "0.000000",
+          "zero": "0.000000",
+          "zero_count": 0
+        },
+        "unit": "base_asset"
+      }
+    },
+    {
+      "as_of_utc": "2026-12-21T15:15:31.034981+00:00",
+      "exchange": "binance",
+      "file": {
+        "bytes": 2299115,
+        "sha256": "0d80e00e544d2c4b99e3ba9ed37522d5c813908c1f8eebf74e664508da92e0ba"
+      },
+      "gaps": [],
+      "issues": [
+        {
+          "code": "RZ_WARMUP_SHORT",
+          "detail": "строк прогрева 907 < 916",
+          "path": "ohlcv_cache/CRV_USDT_swap_15m.parquet",
+          "severity": "warning"
+        },
+        {
+          "code": "RZ_TICK_GRID_LATE",
+          "detail": "первое нарушение кратности на idx=94618 ts=2026-04-29T06:45:00+00:00 price=0.2336 tick=0.001",
+          "path": "ohlcv_cache/CRV_USDT_swap_15m.parquet",
+          "severity": "blocking"
+        },
+        {
+          "code": "RZ_TICK_UNKNOWN",
+          "detail": "тиковая спецификация не подтверждена",
+          "path": "ohlcv_cache/CRV_USDT_swap_15m.parquet",
+          "severity": "blocking"
+        }
+      ],
+      "manifest_path": "../../ohlcv_cache/CRV_USDT_swap_15m.parquet.manifest.json",
+      "market_type": "swap",
+      "path": "../../ohlcv_cache/CRV_USDT_swap_15m.parquet",
+      "price_kind": "last",
+      "range": {
+        "bars": 117308,
+        "end": "2026-12-21T15:00:00+00:00",
+        "start": "2023-08-17T16:15:00+00:00"
+      },
+      "source": "update_history",
+      "status": "BLOCKED",
+      "step": {
+        "estimated": false,
+        "tick_effective_from": null,
+        "tick_size": null,
+        "tick_source": "unknown",
+        "warmup_prefix": {
+          "bars": 907,
+          "end_utc": "2023-08-27T03:00:00+00:00",
+          "sha256": "74094b27b342cc334f2a48179499066a7e98b080d99c6365e249acd7bac76a16",
+          "start_utc": "2023-08-17T14:00:00+00:00"
+        }
+      },
+      "symbol": "CRV/USDT",
+      "timeframe": "15m",
+      "volume": {
+        "kind": "trades",
+        "provenance_ref": "backtest/cache_ohlcv.py:update_history->data/exchange_client; binance swap USDⓈ-M kline field=volume; https://developers.binance.com/docs/derivatives/usds-margined-futures/market-data/rest-api/Kline-Candlestick-Data",
+        "shares": {
+          "known": "1.000000",
+          "rows": 116401,
+          "unknown": "0.000000",
+          "zero": "0.000000",
+          "zero_count": 0
+        },
+        "unit": "base_asset"
+      }
+    },
+    {
+      "as_of_utc": "2026-12-21T15:15:23.710081+00:00",
+      "exchange": "binance",
+      "file": {
+        "bytes": 2887511,
+        "sha256": "139ee24488220fc63f57e30c4e1e21400011ab4750f92c999b86a3a7a18bfb59"
+      },
+      "gaps": [],
+      "issues": [
+        {
+          "code": "RZ_WARMUP_SHORT",
+          "detail": "строк прогрева 909 < 916",
+          "path": "ohlcv_cache/DOGE_USDT_swap_15m.parquet",
+          "severity": "warning"
+        }
+      ],
+      "manifest_path": "../../ohlcv_cache/DOGE_USDT_swap_15m.parquet.manifest.json",
+      "market_type": "swap",
+      "path": "../../ohlcv_cache/DOGE_USDT_swap_15m.parquet",
+      "price_kind": "last",
+      "range": {
+        "bars": 117310,
+        "end": "2026-12-21T15:00:00+00:00",
+        "start": "2023-08-17T15:45:00+00:00"
+      },
+      "source": "update_history",
+      "status": "READY",
+      "step": {
+        "estimated": true,
+        "tick_effective_from": "2023-08-17T14:00:00+00:00",
+        "tick_size": "0.00001",
+        "tick_source": "warmup_min_delta",
+        "warmup_prefix": {
+          "bars": 909,
+          "end_utc": "2023-08-27T03:00:00+00:00",
+          "sha256": "964b5a74513d75a10668598a9bf9e35f7254e921d9013858b49eb11b32090bac",
+          "start_utc": "2023-08-17T14:00:00+00:00"
+        }
+      },
+      "symbol": "DOGE/USDT",
+      "timeframe": "15m",
+      "volume": {
+        "kind": "trades",
+        "provenance_ref": "backtest/cache_ohlcv.py:update_history->data/exchange_client; binance swap USDⓈ-M kline field=volume; https://developers.binance.com/docs/derivatives/usds-margined-futures/market-data/rest-api/Kline-Candlestick-Data",
+        "shares": {
+          "known": "1.000000",
+          "rows": 116401,
+          "unknown": "0.000000",
+          "zero": "0.000000",
+          "zero_count": 0
+        },
+        "unit": "base_asset"
+      }
+    },
+    {
+      "as_of_utc": "2026-12-21T15:15:07.565176+00:00",
+      "exchange": "binance",
+      "file": {
+        "bytes": 2577850,
+        "sha256": "403d3bd085b92c3fb1c745baa9220f3e41f931610f5a5665c5d5ca1f36a87251"
+      },
+      "gaps": [],
+      "issues": [
+        {
+          "code": "RZ_WARMUP_SHORT",
+          "detail": "строк прогрева 910 < 916",
+          "path": "ohlcv_cache/DOT_USDT_swap_15m.parquet",
+          "severity": "warning"
+        },
+        {
+          "code": "RZ_TICK_GRID_LATE",
+          "detail": "первое нарушение кратности на idx=102590 ts=2026-07-21T07:00:00+00:00 price=0.8617 tick=0.001",
+          "path": "ohlcv_cache/DOT_USDT_swap_15m.parquet",
+          "severity": "blocking"
+        },
+        {
+          "code": "RZ_TICK_UNKNOWN",
+          "detail": "тиковая спецификация не подтверждена",
+          "path": "ohlcv_cache/DOT_USDT_swap_15m.parquet",
+          "severity": "blocking"
+        }
+      ],
+      "manifest_path": "../../ohlcv_cache/DOT_USDT_swap_15m.parquet.manifest.json",
+      "market_type": "swap",
+      "path": "../../ohlcv_cache/DOT_USDT_swap_15m.parquet",
+      "price_kind": "last",
+      "range": {
+        "bars": 117311,
+        "end": "2026-12-21T15:00:00+00:00",
+        "start": "2023-08-17T15:30:00+00:00"
+      },
+      "source": "update_history",
+      "status": "BLOCKED",
+      "step": {
+        "estimated": false,
+        "tick_effective_from": null,
+        "tick_size": null,
+        "tick_source": "unknown",
+        "warmup_prefix": {
+          "bars": 910,
+          "end_utc": "2023-08-27T03:00:00+00:00",
+          "sha256": "296abcbb115fe6892d6b20ad8fbad87bd21d1e064b224d0da78b0c427c5accc4",
+          "start_utc": "2023-08-17T14:00:00+00:00"
+        }
+      },
+      "symbol": "DOT/USDT",
+      "timeframe": "15m",
+      "volume": {
+        "kind": "trades",
+        "provenance_ref": "backtest/cache_ohlcv.py:update_history->data/exchange_client; binance swap USDⓈ-M kline field=volume; https://developers.binance.com/docs/derivatives/usds-margined-futures/market-data/rest-api/Kline-Candlestick-Data",
+        "shares": {
+          "known": "1.000000",
+          "rows": 116401,
+          "unknown": "0.000000",
+          "zero": "0.000000",
+          "zero_count": 0
+        },
+        "unit": "base_asset"
+      }
+    },
+    {
+      "as_of_utc": "2026-12-21T15:15:01.053434+00:00",
+      "exchange": "binance",
+      "file": {
+        "bytes": 3803730,
+        "sha256": "65eb4c7042a6718d8efe81bcf9bb5ab10657059721f38bfbe7f7fe3c1c52cbf2"
+      },
+      "gaps": [],
+      "issues": [],
+      "manifest_path": "../../ohlcv_cache/ETH_USDT_swap_15m.parquet.manifest.json",
+      "market_type": "swap",
+      "path": "../../ohlcv_cache/ETH_USDT_swap_15m.parquet",
+      "price_kind": "last",
+      "range": {
+        "bars": 117317,
+        "end": "2026-12-21T15:00:00+00:00",
+        "start": "2023-08-17T14:00:00+00:00"
+      },
+      "source": "update_history",
+      "status": "READY",
+      "step": {
+        "estimated": true,
+        "tick_effective_from": "2023-08-17T14:00:00+00:00",
+        "tick_size": "0.01",
+        "tick_source": "warmup_min_delta",
+        "warmup_prefix": {
+          "bars": 916,
+          "end_utc": "2023-08-27T03:00:00+00:00",
+          "sha256": "263544c691f0506f5ab0f135f06ed8d3cdf36b50bd97c4d6788a13b0d91445e7",
+          "start_utc": "2023-08-17T14:00:00+00:00"
+        }
+      },
+      "symbol": "ETH/USDT",
+      "timeframe": "15m",
+      "volume": {
+        "kind": "trades",
+        "provenance_ref": "backtest/cache_ohlcv.py:update_history->data/exchange_client; binance swap USDⓈ-M kline field=volume; https://developers.binance.com/docs/derivatives/usds-margined-futures/market-data/rest-api/Kline-Candlestick-Data",
+        "shares": {
+          "known": "1.000000",
+          "rows": 116401,
+          "unknown": "0.000000",
+          "zero": "0.000000",
+          "zero_count": 0
+        },
+        "unit": "base_asset"
+      }
+    },
+    {
+      "as_of_utc": "2026-12-21T15:15:26.532008+00:00",
+      "exchange": "binance",
+      "file": {
+        "bytes": 2549073,
+        "sha256": "08bd286096e11c4fc34b3043dd2620323e601f9b2f8f15304a8794d8f6020c0c"
+      },
+      "gaps": [],
+      "issues": [
+        {
+          "code": "RZ_WARMUP_SHORT",
+          "detail": "строк прогрева 908 < 916",
+          "path": "ohlcv_cache/FET_USDT_swap_15m.parquet",
+          "severity": "warning"
+        }
+      ],
+      "manifest_path": "../../ohlcv_cache/FET_USDT_swap_15m.parquet.manifest.json",
+      "market_type": "swap",
+      "path": "../../ohlcv_cache/FET_USDT_swap_15m.parquet",
+      "price_kind": "last",
+      "range": {
+        "bars": 117309,
+        "end": "2026-12-21T15:00:00+00:00",
+        "start": "2023-08-17T16:00:00+00:00"
+      },
+      "source": "update_history",
+      "status": "READY",
+      "step": {
+        "estimated": true,
+        "tick_effective_from": "2023-08-17T14:00:00+00:00",
+        "tick_size": "0.0001",
+        "tick_source": "warmup_min_delta",
+        "warmup_prefix": {
+          "bars": 908,
+          "end_utc": "2023-08-27T03:00:00+00:00",
+          "sha256": "323881c69e610c831ac953229cea7d0c8aa87abc6e28c40e7b6d479ead9bd10c",
+          "start_utc": "2023-08-17T14:00:00+00:00"
+        }
+      },
+      "symbol": "FET/USDT",
+      "timeframe": "15m",
+      "volume": {
+        "kind": "trades",
+        "provenance_ref": "backtest/cache_ohlcv.py:update_history->data/exchange_client; binance swap USDⓈ-M kline field=volume; https://developers.binance.com/docs/derivatives/usds-margined-futures/market-data/rest-api/Kline-Candlestick-Data",
+        "shares": {
+          "known": "1.000000",
+          "rows": 116401,
+          "unknown": "0.000000",
+          "zero": "0.000000",
+          "zero_count": 0
+        },
+        "unit": "base_asset"
+      }
+    },
+    {
+      "as_of_utc": "2026-12-21T15:15:20.754480+00:00",
+      "exchange": "binance",
+      "file": {
+        "bytes": 2803641,
+        "sha256": "4acf945849399e146d7bcd05d70747d846695780c6609835f707cbfe3019dc25"
+      },
+      "gaps": [],
+      "issues": [
+        {
+          "code": "RZ_WARMUP_SHORT",
+          "detail": "строк прогрева 909 < 916",
+          "path": "ohlcv_cache/INJ_USDT_swap_15m.parquet",
+          "severity": "warning"
+        }
+      ],
+      "manifest_path": "../../ohlcv_cache/INJ_USDT_swap_15m.parquet.manifest.json",
+      "market_type": "swap",
+      "path": "../../ohlcv_cache/INJ_USDT_swap_15m.parquet",
+      "price_kind": "last",
+      "range": {
+        "bars": 117310,
+        "end": "2026-12-21T15:00:00+00:00",
+        "start": "2023-08-17T15:45:00+00:00"
+      },
+      "source": "update_history",
+      "status": "READY",
+      "step": {
+        "estimated": true,
+        "tick_effective_from": "2023-08-17T14:00:00+00:00",
+        "tick_size": "0.001",
+        "tick_source": "warmup_min_delta",
+        "warmup_prefix": {
+          "bars": 909,
+          "end_utc": "2023-08-27T03:00:00+00:00",
+          "sha256": "ae4de252907c7394a2aa391b7b7deb21fb6d9d776063819c2eace047ad9e02b3",
+          "start_utc": "2023-08-17T14:00:00+00:00"
+        }
+      },
+      "symbol": "INJ/USDT",
+      "timeframe": "15m",
+      "volume": {
+        "kind": "trades",
+        "provenance_ref": "backtest/cache_ohlcv.py:update_history->data/exchange_client; binance swap USDⓈ-M kline field=volume; https://developers.binance.com/docs/derivatives/usds-margined-futures/market-data/rest-api/Kline-Candlestick-Data",
+        "shares": {
+          "known": "1.000000",
+          "rows": 116401,
+          "unknown": "0.000000",
+          "zero": "0.000000",
+          "zero_count": 0
+        },
+        "unit": "base_asset"
+      }
+    },
+    {
+      "as_of_utc": "2026-12-21T15:15:28.744876+00:00",
+      "exchange": "binance",
+      "file": {
+        "bytes": 2600879,
+        "sha256": "1425c3e2fefcff6ff3c001059937455414b691da960c8b8f8d8fb88b9ea05e92"
+      },
+      "gaps": [],
+      "issues": [
+        {
+          "code": "RZ_WARMUP_SHORT",
+          "detail": "строк прогрева 908 < 916",
+          "path": "ohlcv_cache/LDO_USDT_swap_15m.parquet",
+          "severity": "warning"
+        }
+      ],
+      "manifest_path": "../../ohlcv_cache/LDO_USDT_swap_15m.parquet.manifest.json",
+      "market_type": "swap",
+      "path": "../../ohlcv_cache/LDO_USDT_swap_15m.parquet",
+      "price_kind": "last",
+      "range": {
+        "bars": 117309,
+        "end": "2026-12-21T15:00:00+00:00",
+        "start": "2023-08-17T16:00:00+00:00"
+      },
+      "source": "update_history",
+      "status": "READY",
+      "step": {
+        "estimated": true,
+        "tick_effective_from": "2023-08-17T14:00:00+00:00",
+        "tick_size": "0.0001",
+        "tick_source": "warmup_min_delta",
+        "warmup_prefix": {
+          "bars": 908,
+          "end_utc": "2023-08-27T03:00:00+00:00",
+          "sha256": "5d0ccf6dedc43bb01c42d074216c90c95d12582f055d035cc461010f4fdcd1d4",
+          "start_utc": "2023-08-17T14:00:00+00:00"
+        }
+      },
+      "symbol": "LDO/USDT",
+      "timeframe": "15m",
+      "volume": {
+        "kind": "trades",
+        "provenance_ref": "backtest/cache_ohlcv.py:update_history->data/exchange_client; binance swap USDⓈ-M kline field=volume; https://developers.binance.com/docs/derivatives/usds-margined-futures/market-data/rest-api/Kline-Candlestick-Data",
+        "shares": {
+          "known": "1.000000",
+          "rows": 116401,
+          "unknown": "0.000000",
+          "zero": "0.000000",
+          "zero_count": 0
+        },
+        "unit": "base_asset"
+      }
+    },
+    {
+      "as_of_utc": "2026-12-21T15:15:05.522289+00:00",
+      "exchange": "binance",
+      "file": {
+        "bytes": 2848486,
+        "sha256": "192c598a59db410d967240bf06463d322412d59d9a8e9f7106e90461ec728899"
+      },
+      "gaps": [],
+      "issues": [],
+      "manifest_path": "../../ohlcv_cache/LINK_USDT_swap_15m.parquet.manifest.json",
+      "market_type": "swap",
+      "path": "../../ohlcv_cache/LINK_USDT_swap_15m.parquet",
+      "price_kind": "last",
+      "range": {
+        "bars": 117317,
+        "end": "2026-12-21T15:00:00+00:00",
+        "start": "2023-08-17T14:00:00+00:00"
+      },
+      "source": "update_history",
+      "status": "READY",
+      "step": {
+        "estimated": true,
+        "tick_effective_from": "2023-08-17T14:00:00+00:00",
+        "tick_size": "0.001",
+        "tick_source": "warmup_min_delta",
+        "warmup_prefix": {
+          "bars": 916,
+          "end_utc": "2023-08-27T03:00:00+00:00",
+          "sha256": "0964ef339a97d73fedffbce79aa6f26b19004ea711dd7dd8525cee5d48d34e8d",
+          "start_utc": "2023-08-17T14:00:00+00:00"
+        }
+      },
+      "symbol": "LINK/USDT",
+      "timeframe": "15m",
+      "volume": {
+        "kind": "trades",
+        "provenance_ref": "backtest/cache_ohlcv.py:update_history->data/exchange_client; binance swap USDⓈ-M kline field=volume; https://developers.binance.com/docs/derivatives/usds-margined-futures/market-data/rest-api/Kline-Candlestick-Data",
+        "shares": {
+          "known": "1.000000",
+          "rows": 116401,
+          "unknown": "0.000000",
+          "zero": "0.000000",
+          "zero_count": 0
+        },
+        "unit": "base_asset"
+      }
+    },
+    {
+      "as_of_utc": "2026-12-21T15:15:10.328638+00:00",
+      "exchange": "binance",
+      "file": {
+        "bytes": 2706372,
+        "sha256": "e47b9c910492f34b663a10006b4c92d62af77b1459527a7abfd12664751468d1"
+      },
+      "gaps": [],
+      "issues": [
+        {
+          "code": "RZ_WARMUP_SHORT",
+          "detail": "строк прогрева 910 < 916",
+          "path": "ohlcv_cache/LTC_USDT_swap_15m.parquet",
+          "severity": "warning"
+        }
+      ],
+      "manifest_path": "../../ohlcv_cache/LTC_USDT_swap_15m.parquet.manifest.json",
+      "market_type": "swap",
+      "path": "../../ohlcv_cache/LTC_USDT_swap_15m.parquet",
+      "price_kind": "last",
+      "range": {
+        "bars": 117311,
+        "end": "2026-12-21T15:00:00+00:00",
+        "start": "2023-08-17T15:30:00+00:00"
+      },
+      "source": "update_history",
+      "status": "READY",
+      "step": {
+        "estimated": true,
+        "tick_effective_from": "2023-08-17T14:00:00+00:00",
+        "tick_size": "0.01",
+        "tick_source": "warmup_min_delta",
+        "warmup_prefix": {
+          "bars": 910,
+          "end_utc": "2023-08-27T03:00:00+00:00",
+          "sha256": "ccdb1a1072fcacfe5b123503477489447cb0cf7d805a9e3e33217ac4697501e3",
+          "start_utc": "2023-08-17T14:00:00+00:00"
+        }
+      },
+      "symbol": "LTC/USDT",
+      "timeframe": "15m",
+      "volume": {
+        "kind": "trades",
+        "provenance_ref": "backtest/cache_ohlcv.py:update_history->data/exchange_client; binance swap USDⓈ-M kline field=volume; https://developers.binance.com/docs/derivatives/usds-margined-futures/market-data/rest-api/Kline-Candlestick-Data",
+        "shares": {
+          "known": "1.000000",
+          "rows": 116401,
+          "unknown": "0.000000",
+          "zero": "0.000000",
+          "zero_count": 0
+        },
+        "unit": "base_asset"
+      }
+    },
+    {
+      "as_of_utc": "2026-12-21T15:15:08.359525+00:00",
+      "exchange": "binance",
+      "file": {
+        "bytes": 2193819,
+        "sha256": "9a19b521c93b1971ccecc8ba84c18c58790a0f90b303a3576707fe0bc87a77d0"
+      },
+      "gaps": [],
+      "issues": [
+        {
+          "code": "RZ_WARMUP_SHORT",
+          "detail": "строк прогрева 910 < 916",
+          "path": "ohlcv_cache/NEAR_USDT_swap_15m.parquet",
+          "severity": "warning"
+        }
+      ],
+      "manifest_path": "../../ohlcv_cache/NEAR_USDT_swap_15m.parquet.manifest.json",
+      "market_type": "swap",
+      "path": "../../ohlcv_cache/NEAR_USDT_swap_15m.parquet",
+      "price_kind": "last",
+      "range": {
+        "bars": 117311,
+        "end": "2026-12-21T15:00:00+00:00",
+        "start": "2023-08-17T15:30:00+00:00"
+      },
+      "source": "update_history",
+      "status": "READY",
+      "step": {
+        "estimated": true,
+        "tick_effective_from": "2023-08-17T14:00:00+00:00",
+        "tick_size": "0.001",
+        "tick_source": "warmup_min_delta",
+        "warmup_prefix": {
+          "bars": 910,
+          "end_utc": "2023-08-27T03:00:00+00:00",
+          "sha256": "2fe915cb9c99d656829b5ccfcd98bf9c2291f043e349c7622c57ab2f2308966a",
+          "start_utc": "2023-08-17T14:00:00+00:00"
+        }
+      },
+      "symbol": "NEAR/USDT",
+      "timeframe": "15m",
+      "volume": {
+        "kind": "trades",
+        "provenance_ref": "backtest/cache_ohlcv.py:update_history->data/exchange_client; binance swap USDⓈ-M kline field=volume; https://developers.binance.com/docs/derivatives/usds-margined-futures/market-data/rest-api/Kline-Candlestick-Data",
+        "shares": {
+          "known": "1.000000",
+          "rows": 116401,
+          "unknown": "0.000000",
+          "zero": "0.000000",
+          "zero_count": 0
+        },
+        "unit": "base_asset"
+      }
+    },
+    {
+      "as_of_utc": "2026-12-21T15:15:17.847243+00:00",
+      "exchange": "binance",
+      "file": {
+        "bytes": 3112696,
+        "sha256": "ccbccdad88f52887a68bdf429e0efafaa538f22a99b1fdbd349f4c16f7a8bb80"
+      },
+      "gaps": [],
+      "issues": [
+        {
+          "code": "RZ_WARMUP_SHORT",
+          "detail": "строк прогрева 909 < 916",
+          "path": "ohlcv_cache/OP_USDT_swap_15m.parquet",
+          "severity": "warning"
+        },
+        {
+          "code": "RZ_TICK_GRID_LATE",
+          "detail": "первое нарушение кратности на idx=105275 ts=2026-08-18T06:30:00+00:00 price=0.08238 tick=0.0001",
+          "path": "ohlcv_cache/OP_USDT_swap_15m.parquet",
+          "severity": "blocking"
+        },
+        {
+          "code": "RZ_TICK_UNKNOWN",
+          "detail": "тиковая спецификация не подтверждена",
+          "path": "ohlcv_cache/OP_USDT_swap_15m.parquet",
+          "severity": "blocking"
+        }
+      ],
+      "manifest_path": "../../ohlcv_cache/OP_USDT_swap_15m.parquet.manifest.json",
+      "market_type": "swap",
+      "path": "../../ohlcv_cache/OP_USDT_swap_15m.parquet",
+      "price_kind": "last",
+      "range": {
+        "bars": 117310,
+        "end": "2026-12-21T15:00:00+00:00",
+        "start": "2023-08-17T15:45:00+00:00"
+      },
+      "source": "update_history",
+      "status": "BLOCKED",
+      "step": {
+        "estimated": false,
+        "tick_effective_from": null,
+        "tick_size": null,
+        "tick_source": "unknown",
+        "warmup_prefix": {
+          "bars": 909,
+          "end_utc": "2023-08-27T03:00:00+00:00",
+          "sha256": "a5bc0f1ac8d2e41d96648cd45f50f67ebfdb6b0850b5676fed746cc8ba260c46",
+          "start_utc": "2023-08-17T14:00:00+00:00"
+        }
+      },
+      "symbol": "OP/USDT",
+      "timeframe": "15m",
+      "volume": {
+        "kind": "trades",
+        "provenance_ref": "backtest/cache_ohlcv.py:update_history->data/exchange_client; binance swap USDⓈ-M kline field=volume; https://developers.binance.com/docs/derivatives/usds-margined-futures/market-data/rest-api/Kline-Candlestick-Data",
+        "shares": {
+          "known": "1.000000",
+          "rows": 116401,
+          "unknown": "0.000000",
+          "zero": "0.000000",
+          "zero_count": 0
+        },
+        "unit": "base_asset"
+      }
+    },
+    {
+      "as_of_utc": "2026-12-21T15:15:32.577771+00:00",
+      "exchange": "binance",
+      "file": {
+        "bytes": 3033305,
+        "sha256": "0bc0adfe39a75025a897bbb47b1a778a3b61f104cc9d4d38bcc67546dd0d8f82"
+      },
+      "gaps": [],
+      "issues": [
+        {
+          "code": "RZ_WARMUP_SHORT",
+          "detail": "строк прогрева 907 < 916",
+          "path": "ohlcv_cache/PENDLE_USDT_swap_15m.parquet",
+          "severity": "warning"
+        }
+      ],
+      "manifest_path": "../../ohlcv_cache/PENDLE_USDT_swap_15m.parquet.manifest.json",
+      "market_type": "swap",
+      "path": "../../ohlcv_cache/PENDLE_USDT_swap_15m.parquet",
+      "price_kind": "last",
+      "range": {
+        "bars": 117308,
+        "end": "2026-12-21T15:00:00+00:00",
+        "start": "2023-08-17T16:15:00+00:00"
+      },
+      "source": "update_history",
+      "status": "READY",
+      "step": {
+        "estimated": true,
+        "tick_effective_from": "2023-08-17T14:00:00+00:00",
+        "tick_size": "0.0001",
+        "tick_source": "warmup_min_delta",
+        "warmup_prefix": {
+          "bars": 907,
+          "end_utc": "2023-08-27T03:00:00+00:00",
+          "sha256": "452708449e83d1dd84a4f370d44daf1c37c555eb5308928d6e0508d0bd3ddfdf",
+          "start_utc": "2023-08-17T14:00:00+00:00"
+        }
+      },
+      "symbol": "PENDLE/USDT",
+      "timeframe": "15m",
+      "volume": {
+        "kind": "trades",
+        "provenance_ref": "backtest/cache_ohlcv.py:update_history->data/exchange_client; binance swap USDⓈ-M kline field=volume; https://developers.binance.com/docs/derivatives/usds-margined-futures/market-data/rest-api/Kline-Candlestick-Data",
+        "shares": {
+          "known": "1.000000",
+          "rows": 116401,
+          "unknown": "0.000000",
+          "zero": "0.000000",
+          "zero_count": 0
+        },
+        "unit": "base_asset"
+      }
+    },
+    {
+      "as_of_utc": "2026-12-21T15:15:36.583095+00:00",
+      "exchange": "binance",
+      "file": {
+        "bytes": 2069070,
+        "sha256": "c5fae590af60ffd4ceeb42ba26e702c09d03a46427e9da0dfcf5ddf705952fad"
+      },
+      "gaps": [],
+      "issues": [
+        {
+          "code": "RZ_TICK_UNKNOWN",
+          "detail": "строки прогрева отсутствуют",
+          "path": "ohlcv_cache/POL_USDT_swap_15m.parquet",
+          "severity": "blocking"
+        }
+      ],
+      "manifest_path": "../../ohlcv_cache/POL_USDT_swap_15m.parquet.manifest.json",
+      "market_type": "swap",
+      "path": "../../ohlcv_cache/POL_USDT_swap_15m.parquet",
+      "price_kind": "last",
+      "range": {
+        "bars": 79596,
+        "end": "2026-12-21T15:00:00+00:00",
+        "start": "2024-09-13T12:15:00+00:00"
+      },
+      "source": "update_history",
+      "status": "BLOCKED",
+      "step": {
+        "estimated": false,
+        "tick_effective_from": null,
+        "tick_size": null,
+        "tick_source": "unknown",
+        "warmup_prefix": null
+      },
+      "symbol": "POL/USDT",
+      "timeframe": "15m",
+      "volume": {
+        "kind": "trades",
+        "provenance_ref": "backtest/cache_ohlcv.py:update_history->data/exchange_client; binance swap USDⓈ-M kline field=volume; https://developers.binance.com/docs/derivatives/usds-margined-futures/market-data/rest-api/Kline-Candlestick-Data",
+        "shares": {
+          "known": "1.000000",
+          "rows": 79596,
+          "unknown": "0.000000",
+          "zero": "0.000000",
+          "zero_count": 0
+        },
+        "unit": "base_asset"
+      }
+    },
+    {
+      "as_of_utc": "2026-12-21T15:15:31.808808+00:00",
+      "exchange": "binance",
+      "file": {
+        "bytes": 2396763,
+        "sha256": "43a7a3dc0b9af673ce3336db7dc50b698825f28be3864fdaf871d750b875fbbc"
+      },
+      "gaps": [],
+      "issues": [
+        {
+          "code": "RZ_WARMUP_SHORT",
+          "detail": "строк прогрева 907 < 916",
+          "path": "ohlcv_cache/SNX_USDT_swap_15m.parquet",
+          "severity": "warning"
+        },
+        {
+          "code": "RZ_TICK_GRID_LATE",
+          "detail": "первое нарушение кратности на idx=93945 ts=2026-04-22T06:30:00+00:00 price=0.3003 tick=0.001",
+          "path": "ohlcv_cache/SNX_USDT_swap_15m.parquet",
+          "severity": "blocking"
+        },
+        {
+          "code": "RZ_TICK_UNKNOWN",
+          "detail": "тиковая спецификация не подтверждена",
+          "path": "ohlcv_cache/SNX_USDT_swap_15m.parquet",
+          "severity": "blocking"
+        }
+      ],
+      "manifest_path": "../../ohlcv_cache/SNX_USDT_swap_15m.parquet.manifest.json",
+      "market_type": "swap",
+      "path": "../../ohlcv_cache/SNX_USDT_swap_15m.parquet",
+      "price_kind": "last",
+      "range": {
+        "bars": 117308,
+        "end": "2026-12-21T15:00:00+00:00",
+        "start": "2023-08-17T16:15:00+00:00"
+      },
+      "source": "update_history",
+      "status": "BLOCKED",
+      "step": {
+        "estimated": false,
+        "tick_effective_from": null,
+        "tick_size": null,
+        "tick_source": "unknown",
+        "warmup_prefix": {
+          "bars": 907,
+          "end_utc": "2023-08-27T03:00:00+00:00",
+          "sha256": "faefa0beed2fb49020e8460faf7c704b9ac273f2498a7c720c3f7e4a85cbaaf8",
+          "start_utc": "2023-08-17T14:00:00+00:00"
+        }
+      },
+      "symbol": "SNX/USDT",
+      "timeframe": "15m",
+      "volume": {
+        "kind": "trades",
+        "provenance_ref": "backtest/cache_ohlcv.py:update_history->data/exchange_client; binance swap USDⓈ-M kline field=volume; https://developers.binance.com/docs/derivatives/usds-margined-futures/market-data/rest-api/Kline-Candlestick-Data",
+        "shares": {
+          "known": "1.000000",
+          "rows": 116401,
+          "unknown": "0.000000",
+          "zero": "0.000000",
+          "zero_count": 0
+        },
+        "unit": "base_asset"
+      }
+    },
+    {
+      "as_of_utc": "2026-12-21T15:15:02.328432+00:00",
+      "exchange": "binance",
+      "file": {
+        "bytes": 3042587,
+        "sha256": "64cbb4a1b86d1379e78d036eace1a3b0f257eb2f5c8e33cfb2224aad5b11c2cb"
+      },
+      "gaps": [],
+      "issues": [],
+      "manifest_path": "../../ohlcv_cache/SOL_USDT_swap_15m.parquet.manifest.json",
+      "market_type": "swap",
+      "path": "../../ohlcv_cache/SOL_USDT_swap_15m.parquet",
+      "price_kind": "last",
+      "range": {
+        "bars": 117317,
+        "end": "2026-12-21T15:00:00+00:00",
+        "start": "2023-08-17T14:00:00+00:00"
+      },
+      "source": "update_history",
+      "status": "READY",
+      "step": {
+        "estimated": true,
+        "tick_effective_from": "2023-08-17T14:00:00+00:00",
+        "tick_size": "0.001",
+        "tick_source": "warmup_min_delta",
+        "warmup_prefix": {
+          "bars": 916,
+          "end_utc": "2023-08-27T03:00:00+00:00",
+          "sha256": "17322f7506ea0b8b00481dcf6c2da77cdce393656988a4ef5ac667b4b3c1c836",
+          "start_utc": "2023-08-17T14:00:00+00:00"
+        }
+      },
+      "symbol": "SOL/USDT",
+      "timeframe": "15m",
+      "volume": {
+        "kind": "trades",
+        "provenance_ref": "backtest/cache_ohlcv.py:update_history->data/exchange_client; binance swap USDⓈ-M kline field=volume; https://developers.binance.com/docs/derivatives/usds-margined-futures/market-data/rest-api/Kline-Candlestick-Data",
+        "shares": {
+          "known": "1.000000",
+          "rows": 116401,
+          "unknown": "0.000000",
+          "zero": "0.000000",
+          "zero_count": 0
+        },
+        "unit": "base_asset"
+      }
+    },
+    {
+      "as_of_utc": null,
+      "exchange": null,
+      "file": null,
+      "gaps": null,
+      "issues": [
+        {
+          "code": "RZ_MANIFEST_MISSING",
+          "detail": "sidecar manifest отсутствует",
+          "path": "ohlcv_cache/STG_USDT_swap_15m.parquet.manifest.json",
+          "severity": "blocking"
+        }
+      ],
+      "manifest_path": null,
+      "market_type": null,
+      "path": "../../ohlcv_cache/STG_USDT_swap_15m.parquet",
+      "price_kind": null,
+      "range": null,
+      "source": null,
+      "status": "BLOCKED",
+      "step": null,
+      "symbol": "STG/USDT",
+      "timeframe": "15m",
+      "volume": null
+    },
+    {
+      "as_of_utc": "2026-12-21T15:15:16.611333+00:00",
+      "exchange": "binance",
+      "file": {
+        "bytes": 3065718,
+        "sha256": "09b2f823bf34909301f5456ed41773e7a510cac01b48d1b746e47f9d2fdce3d1"
+      },
+      "gaps": [],
+      "issues": [
+        {
+          "code": "RZ_WARMUP_SHORT",
+          "detail": "строк прогрева 909 < 916",
+          "path": "ohlcv_cache/SUI_USDT_swap_15m.parquet",
+          "severity": "warning"
+        }
+      ],
+      "manifest_path": "../../ohlcv_cache/SUI_USDT_swap_15m.parquet.manifest.json",
+      "market_type": "swap",
+      "path": "../../ohlcv_cache/SUI_USDT_swap_15m.parquet",
+      "price_kind": "last",
+      "range": {
+        "bars": 117310,
+        "end": "2026-12-21T15:00:00+00:00",
+        "start": "2023-08-17T15:45:00+00:00"
+      },
+      "source": "update_history",
+      "status": "READY",
+      "step": {
+        "estimated": true,
+        "tick_effective_from": "2023-08-17T14:00:00+00:00",
+        "tick_size": "0.0001",
+        "tick_source": "warmup_min_delta",
+        "warmup_prefix": {
+          "bars": 909,
+          "end_utc": "2023-08-27T03:00:00+00:00",
+          "sha256": "4ace473f4ccff75aad452a4cb6e226539a11dc67b87f17ea876fc10c58398acf",
+          "start_utc": "2023-08-17T14:00:00+00:00"
+        }
+      },
+      "symbol": "SUI/USDT",
+      "timeframe": "15m",
+      "volume": {
+        "kind": "trades",
+        "provenance_ref": "backtest/cache_ohlcv.py:update_history->data/exchange_client; binance swap USDⓈ-M kline field=volume; https://developers.binance.com/docs/derivatives/usds-margined-futures/market-data/rest-api/Kline-Candlestick-Data",
+        "shares": {
+          "known": "1.000000",
+          "rows": 116401,
+          "unknown": "0.000000",
+          "zero": "0.000000",
+          "zero_count": 0
+        },
+        "unit": "base_asset"
+      }
+    },
+    {
+      "as_of_utc": "2026-12-21T15:15:27.542096+00:00",
+      "exchange": "binance",
+      "file": {
+        "bytes": 2544736,
+        "sha256": "e85be4415fda8f1cd5ae3a6022bd07f176302d633d3b8c9a4bffaf97cec24b61"
+      },
+      "gaps": [],
+      "issues": [
+        {
+          "code": "RZ_TICK_UNKNOWN",
+          "detail": "строки прогрева отсутствуют",
+          "path": "ohlcv_cache/TAO_USDT_swap_15m.parquet",
+          "severity": "blocking"
+        }
+      ],
+      "manifest_path": "../../ohlcv_cache/TAO_USDT_swap_15m.parquet.manifest.json",
+      "market_type": "swap",
+      "path": "../../ohlcv_cache/TAO_USDT_swap_15m.parquet",
+      "price_kind": "last",
+      "range": {
+        "bars": 94467,
+        "end": "2026-12-21T15:00:00+00:00",
+        "start": "2024-04-11T14:30:00+00:00"
+      },
+      "source": "update_history",
+      "status": "BLOCKED",
+      "step": {
+        "estimated": false,
+        "tick_effective_from": null,
+        "tick_size": null,
+        "tick_source": "unknown",
+        "warmup_prefix": null
+      },
+      "symbol": "TAO/USDT",
+      "timeframe": "15m",
+      "volume": {
+        "kind": "trades",
+        "provenance_ref": "backtest/cache_ohlcv.py:update_history->data/exchange_client; binance swap USDⓈ-M kline field=volume; https://developers.binance.com/docs/derivatives/usds-margined-futures/market-data/rest-api/Kline-Candlestick-Data",
+        "shares": {
+          "known": "1.000000",
+          "rows": 94467,
+          "unknown": "0.000000",
+          "zero": "0.000000",
+          "zero_count": 0
+        },
+        "unit": "base_asset"
+      }
+    },
+    {
+      "as_of_utc": "2026-12-21T15:15:21.531249+00:00",
+      "exchange": "binance",
+      "file": {
+        "bytes": 3103472,
+        "sha256": "e7ca23cc0fcaebb6caf039b3d39923965f320889ee626da140f178056829fc9b"
+      },
+      "gaps": [],
+      "issues": [
+        {
+          "code": "RZ_TICK_UNKNOWN",
+          "detail": "строки прогрева отсутствуют",
+          "path": "ohlcv_cache/TIA_USDT_swap_15m.parquet",
+          "severity": "blocking"
+        }
+      ],
+      "manifest_path": "../../ohlcv_cache/TIA_USDT_swap_15m.parquet.manifest.json",
+      "market_type": "swap",
+      "path": "../../ohlcv_cache/TIA_USDT_swap_15m.parquet",
+      "price_kind": "last",
+      "range": {
+        "bars": 110101,
+        "end": "2026-12-21T15:00:00+00:00",
+        "start": "2023-10-31T18:00:00+00:00"
+      },
+      "source": "update_history",
+      "status": "BLOCKED",
+      "step": {
+        "estimated": false,
+        "tick_effective_from": null,
+        "tick_size": null,
+        "tick_source": "unknown",
+        "warmup_prefix": null
+      },
+      "symbol": "TIA/USDT",
+      "timeframe": "15m",
+      "volume": {
+        "kind": "trades",
+        "provenance_ref": "backtest/cache_ohlcv.py:update_history->data/exchange_client; binance swap USDⓈ-M kline field=volume; https://developers.binance.com/docs/derivatives/usds-margined-futures/market-data/rest-api/Kline-Candlestick-Data",
+        "shares": {
+          "known": "1.000000",
+          "rows": 110101,
+          "unknown": "0.000000",
+          "zero": "0.000000",
+          "zero_count": 0
+        },
+        "unit": "base_asset"
+      }
+    },
+    {
+      "as_of_utc": "2026-12-21T15:15:30.277468+00:00",
+      "exchange": "binance",
+      "file": {
+        "bytes": 2294701,
+        "sha256": "312fb2980cae2bd774763175f9fe88b25bdbaaacca0e89a3e8c7d352350028c6"
+      },
+      "gaps": [],
+      "issues": [
+        {
+          "code": "RZ_WARMUP_SHORT",
+          "detail": "строк прогрева 908 < 916",
+          "path": "ohlcv_cache/UNI_USDT_swap_15m.parquet",
+          "severity": "warning"
+        }
+      ],
+      "manifest_path": "../../ohlcv_cache/UNI_USDT_swap_15m.parquet.manifest.json",
+      "market_type": "swap",
+      "path": "../../ohlcv_cache/UNI_USDT_swap_15m.parquet",
+      "price_kind": "last",
+      "range": {
+        "bars": 117309,
+        "end": "2026-12-21T15:00:00+00:00",
+        "start": "2023-08-17T16:00:00+00:00"
+      },
+      "source": "update_history",
+      "status": "READY",
+      "step": {
+        "estimated": true,
+        "tick_effective_from": "2023-08-17T14:00:00+00:00",
+        "tick_size": "0.001",
+        "tick_source": "warmup_min_delta",
+        "warmup_prefix": {
+          "bars": 908,
+          "end_utc": "2023-08-27T03:00:00+00:00",
+          "sha256": "e5d69c93ed93587f9eacd11df3bf71863c90a8dcce0f62b7d992873fa4136f40",
+          "start_utc": "2023-08-17T14:00:00+00:00"
+        }
+      },
+      "symbol": "UNI/USDT",
+      "timeframe": "15m",
+      "volume": {
+        "kind": "trades",
+        "provenance_ref": "backtest/cache_ohlcv.py:update_history->data/exchange_client; binance swap USDⓈ-M kline field=volume; https://developers.binance.com/docs/derivatives/usds-margined-futures/market-data/rest-api/Kline-Candlestick-Data",
+        "shares": {
+          "known": "1.000000",
+          "rows": 116401,
+          "unknown": "0.000000",
+          "zero": "0.000000",
+          "zero_count": 0
+        },
+        "unit": "base_asset"
+      }
+    },
+    {
+      "as_of_utc": "2026-12-21T15:15:25.776419+00:00",
+      "exchange": "binance",
+      "file": {
+        "bytes": 2580916,
+        "sha256": "47dad18b6f9fdb489293c5e8e2f1966500b9c693b760acd7187e0fd758187a0c"
+      },
+      "gaps": [],
+      "issues": [
+        {
+          "code": "RZ_TICK_UNKNOWN",
+          "detail": "строки прогрева отсутствуют",
+          "path": "ohlcv_cache/WIF_USDT_swap_15m.parquet",
+          "severity": "blocking"
+        }
+      ],
+      "manifest_path": "../../ohlcv_cache/WIF_USDT_swap_15m.parquet.manifest.json",
+      "market_type": "swap",
+      "path": "../../ohlcv_cache/WIF_USDT_swap_15m.parquet",
+      "price_kind": "last",
+      "range": {
+        "bars": 102532,
+        "end": "2026-12-21T15:00:00+00:00",
+        "start": "2024-01-18T14:15:00+00:00"
+      },
+      "source": "update_history",
+      "status": "BLOCKED",
+      "step": {
+        "estimated": false,
+        "tick_effective_from": null,
+        "tick_size": null,
+        "tick_source": "unknown",
+        "warmup_prefix": null
+      },
+      "symbol": "WIF/USDT",
+      "timeframe": "15m",
+      "volume": {
+        "kind": "trades",
+        "provenance_ref": "backtest/cache_ohlcv.py:update_history->data/exchange_client; binance swap USDⓈ-M kline field=volume; https://developers.binance.com/docs/derivatives/usds-margined-futures/market-data/rest-api/Kline-Candlestick-Data",
+        "shares": {
+          "known": "1.000000",
+          "rows": 102532,
+          "unknown": "0.000000",
+          "zero": "0.000000",
+          "zero_count": 0
+        },
+        "unit": "base_asset"
+      }
+    },
+    {
+      "as_of_utc": "2026-12-21T15:15:03.939572+00:00",
+      "exchange": "binance",
+      "file": {
+        "bytes": 2789208,
+        "sha256": "6bfd0b4aaf5c1851f70d54cf1e8f16bbce230ef4206efd34f2228046b8d45703"
+      },
+      "gaps": [],
+      "issues": [
+        {
+          "code": "RZ_WARMUP_SHORT",
+          "detail": "строк прогрева 910 < 916",
+          "path": "ohlcv_cache/XRP_USDT_swap_15m.parquet",
+          "severity": "warning"
+        }
+      ],
+      "manifest_path": "../../ohlcv_cache/XRP_USDT_swap_15m.parquet.manifest.json",
+      "market_type": "swap",
+      "path": "../../ohlcv_cache/XRP_USDT_swap_15m.parquet",
+      "price_kind": "last",
+      "range": {
+        "bars": 117311,
+        "end": "2026-12-21T15:00:00+00:00",
+        "start": "2023-08-17T15:30:00+00:00"
+      },
+      "source": "update_history",
+      "status": "READY",
+      "step": {
+        "estimated": true,
+        "tick_effective_from": "2023-08-17T14:00:00+00:00",
+        "tick_size": "0.0001",
+        "tick_source": "warmup_min_delta",
+        "warmup_prefix": {
+          "bars": 910,
+          "end_utc": "2023-08-27T03:00:00+00:00",
+          "sha256": "fd7820f5096a3f15f90b8bef39d82d208596eab5f34f9ae483724d26205a11ad",
+          "start_utc": "2023-08-17T14:00:00+00:00"
+        }
+      },
+      "symbol": "XRP/USDT",
+      "timeframe": "15m",
+      "volume": {
+        "kind": "trades",
+        "provenance_ref": "backtest/cache_ohlcv.py:update_history->data/exchange_client; binance swap USDⓈ-M kline field=volume; https://developers.binance.com/docs/derivatives/usds-margined-futures/market-data/rest-api/Kline-Candlestick-Data",
+        "shares": {
+          "known": "1.000000",
+          "rows": 116401,
+          "unknown": "0.000000",
+          "zero": "0.000000",
+          "zero_count": 0
+        },
+        "unit": "base_asset"
+      }
+    },
+    {
+      "as_of_utc": "2026-12-21T15:15:35.800311+00:00",
+      "exchange": "binance",
+      "file": {
+        "bytes": 3011154,
+        "sha256": "7c19ff8a1c9ff6631adac0b605a0283607032d2dc08aa0b1928e42ac98d18549"
+      },
+      "gaps": [],
+      "issues": [
+        {
+          "code": "RZ_WARMUP_SHORT",
+          "detail": "строк прогрева 907 < 916",
+          "path": "ohlcv_cache/ZEC_USDT_swap_15m.parquet",
+          "severity": "warning"
+        }
+      ],
+      "manifest_path": "../../ohlcv_cache/ZEC_USDT_swap_15m.parquet.manifest.json",
+      "market_type": "swap",
+      "path": "../../ohlcv_cache/ZEC_USDT_swap_15m.parquet",
+      "price_kind": "last",
+      "range": {
+        "bars": 117308,
+        "end": "2026-12-21T15:00:00+00:00",
+        "start": "2023-08-17T16:15:00+00:00"
+      },
+      "source": "update_history",
+      "status": "READY",
+      "step": {
+        "estimated": true,
+        "tick_effective_from": "2023-08-17T14:00:00+00:00",
+        "tick_size": "0.01",
+        "tick_source": "warmup_min_delta",
+        "warmup_prefix": {
+          "bars": 907,
+          "end_utc": "2023-08-27T03:00:00+00:00",
+          "sha256": "f66a9bdaf0432f0f24128ec048b41eb20a0fd2c2b478e567f211cbffd8eee293",
+          "start_utc": "2023-08-17T14:00:00+00:00"
+        }
+      },
+      "symbol": "ZEC/USDT",
+      "timeframe": "15m",
+      "volume": {
+        "kind": "trades",
+        "provenance_ref": "backtest/cache_ohlcv.py:update_history->data/exchange_client; binance swap USDⓈ-M kline field=volume; https://developers.binance.com/docs/derivatives/usds-margined-futures/market-data/rest-api/Kline-Candlestick-Data",
+        "shares": {
+          "known": "1.000000",
+          "rows": 116401,
+          "unknown": "0.000000",
+          "zero": "0.000000",
+          "zero_count": 0
+        },
+        "unit": "base_asset"
+      }
+    },
+    {
+      "as_of_utc": "2026-12-21T15:15:33.376301+00:00",
+      "exchange": "binance",
+      "file": {
+        "bytes": 2391481,
+        "sha256": "893428fca96770510de66aa57b9d2e37fc02361064d4fbf5ffa701c5a36d15b5"
+      },
+      "gaps": [],
+      "issues": [
+        {
+          "code": "RZ_TICK_UNKNOWN",
+          "detail": "строки прогрева отсутствуют",
+          "path": "ohlcv_cache/ZRO_USDT_swap_15m.parquet",
+          "severity": "blocking"
+        }
+      ],
+      "manifest_path": "../../ohlcv_cache/ZRO_USDT_swap_15m.parquet.manifest.json",
+      "market_type": "swap",
+      "path": "../../ohlcv_cache/ZRO_USDT_swap_15m.parquet",
+      "price_kind": "last",
+      "range": {
+        "bars": 87747,
+        "end": "2026-12-21T15:00:00+00:00",
+        "start": "2024-06-20T14:30:00+00:00"
+      },
+      "source": "update_history",
+      "status": "BLOCKED",
+      "step": {
+        "estimated": false,
+        "tick_effective_from": null,
+        "tick_size": null,
+        "tick_source": "unknown",
+        "warmup_prefix": null
+      },
+      "symbol": "ZRO/USDT",
+      "timeframe": "15m",
+      "volume": {
+        "kind": "trades",
+        "provenance_ref": "backtest/cache_ohlcv.py:update_history->data/exchange_client; binance swap USDⓈ-M kline field=volume; https://developers.binance.com/docs/derivatives/usds-margined-futures/market-data/rest-api/Kline-Candlestick-Data",
+        "shares": {
+          "known": "1.000000",
+          "rows": 87747,
+          "unknown": "0.000000",
+          "zero": "0.000000",
+          "zero_count": 0
+        },
+        "unit": "base_asset"
+      }
+    }
+  ],
+  "exchange": "binance",
+  "expected_symbols": [
+    "1000PEPE/USDT",
+    "AAVE/USDT",
+    "ADA/USDT",
+    "APE/USDT",
+    "APT/USDT",
+    "ARB/USDT",
+    "ATOM/USDT",
+    "AVAX/USDT",
+    "BCH/USDT",
+    "BNB/USDT",
+    "BTC/USDT",
+    "CRV/USDT",
+    "DOGE/USDT",
+    "DOT/USDT",
+    "ETH/USDT",
+    "FET/USDT",
+    "INJ/USDT",
+    "LDO/USDT",
+    "LINK/USDT",
+    "LTC/USDT",
+    "NEAR/USDT",
+    "OP/USDT",
+    "PENDLE/USDT",
+    "POL/USDT",
+    "SNX/USDT",
+    "SOL/USDT",
+    "STG/USDT",
+    "SUI/USDT",
+    "TAO/USDT",
+    "TIA/USDT",
+    "UNI/USDT",
+    "WIF/USDT",
+    "XRP/USDT",
+    "ZEC/USDT",
+    "ZRO/USDT"
+  ],
+  "h004": {
+    "note": "доли известных/неизвестных нулевых объёмов по инструментам; измерение не выполнялось",
+    "reason_codes": [
+      "STG/USDT:RZ_VOLUME_KIND_UNPROVEN"
+    ],
+    "shares": {
+      "1000PEPE/USDT": {
+        "known": "1.000000",
+        "rows": 116401,
+        "unknown": "0.000000",
+        "zero": "0.000000",
+        "zero_count": 0
+      },
+      "AAVE/USDT": {
+        "known": "1.000000",
+        "rows": 116401,
+        "unknown": "0.000000",
+        "zero": "0.000000",
+        "zero_count": 0
+      },
+      "ADA/USDT": {
+        "known": "1.000000",
+        "rows": 116401,
+        "unknown": "0.000000",
+        "zero": "0.000000",
+        "zero_count": 0
+      },
+      "APE/USDT": {
+        "known": "1.000000",
+        "rows": 116401,
+        "unknown": "0.000000",
+        "zero": "0.000000",
+        "zero_count": 0
+      },
+      "APT/USDT": {
+        "known": "1.000000",
+        "rows": 116401,
+        "unknown": "0.000000",
+        "zero": "0.000000",
+        "zero_count": 0
+      },
+      "ARB/USDT": {
+        "known": "1.000000",
+        "rows": 116401,
+        "unknown": "0.000000",
+        "zero": "0.000000",
+        "zero_count": 0
+      },
+      "ATOM/USDT": {
+        "known": "1.000000",
+        "rows": 116401,
+        "unknown": "0.000000",
+        "zero": "0.000000",
+        "zero_count": 0
+      },
+      "AVAX/USDT": {
+        "known": "1.000000",
+        "rows": 116401,
+        "unknown": "0.000000",
+        "zero": "0.000000",
+        "zero_count": 0
+      },
+      "BCH/USDT": {
+        "known": "1.000000",
+        "rows": 116401,
+        "unknown": "0.000000",
+        "zero": "0.000000",
+        "zero_count": 0
+      },
+      "BNB/USDT": {
+        "known": "1.000000",
+        "rows": 116401,
+        "unknown": "0.000000",
+        "zero": "0.000000",
+        "zero_count": 0
+      },
+      "BTC/USDT": {
+        "known": "1.000000",
+        "rows": 116401,
+        "unknown": "0.000000",
+        "zero": "0.000000",
+        "zero_count": 0
+      },
+      "CRV/USDT": {
+        "known": "1.000000",
+        "rows": 116401,
+        "unknown": "0.000000",
+        "zero": "0.000000",
+        "zero_count": 0
+      },
+      "DOGE/USDT": {
+        "known": "1.000000",
+        "rows": 116401,
+        "unknown": "0.000000",
+        "zero": "0.000000",
+        "zero_count": 0
+      },
+      "DOT/USDT": {
+        "known": "1.000000",
+        "rows": 116401,
+        "unknown": "0.000000",
+        "zero": "0.000000",
+        "zero_count": 0
+      },
+      "ETH/USDT": {
+        "known": "1.000000",
+        "rows": 116401,
+        "unknown": "0.000000",
+        "zero": "0.000000",
+        "zero_count": 0
+      },
+      "FET/USDT": {
+        "known": "1.000000",
+        "rows": 116401,
+        "unknown": "0.000000",
+        "zero": "0.000000",
+        "zero_count": 0
+      },
+      "INJ/USDT": {
+        "known": "1.000000",
+        "rows": 116401,
+        "unknown": "0.000000",
+        "zero": "0.000000",
+        "zero_count": 0
+      },
+      "LDO/USDT": {
+        "known": "1.000000",
+        "rows": 116401,
+        "unknown": "0.000000",
+        "zero": "0.000000",
+        "zero_count": 0
+      },
+      "LINK/USDT": {
+        "known": "1.000000",
+        "rows": 116401,
+        "unknown": "0.000000",
+        "zero": "0.000000",
+        "zero_count": 0
+      },
+      "LTC/USDT": {
+        "known": "1.000000",
+        "rows": 116401,
+        "unknown": "0.000000",
+        "zero": "0.000000",
+        "zero_count": 0
+      },
+      "NEAR/USDT": {
+        "known": "1.000000",
+        "rows": 116401,
+        "unknown": "0.000000",
+        "zero": "0.000000",
+        "zero_count": 0
+      },
+      "OP/USDT": {
+        "known": "1.000000",
+        "rows": 116401,
+        "unknown": "0.000000",
+        "zero": "0.000000",
+        "zero_count": 0
+      },
+      "PENDLE/USDT": {
+        "known": "1.000000",
+        "rows": 116401,
+        "unknown": "0.000000",
+        "zero": "0.000000",
+        "zero_count": 0
+      },
+      "POL/USDT": {
+        "known": "1.000000",
+        "rows": 79596,
+        "unknown": "0.000000",
+        "zero": "0.000000",
+        "zero_count": 0
+      },
+      "SNX/USDT": {
+        "known": "1.000000",
+        "rows": 116401,
+        "unknown": "0.000000",
+        "zero": "0.000000",
+        "zero_count": 0
+      },
+      "SOL/USDT": {
+        "known": "1.000000",
+        "rows": 116401,
+        "unknown": "0.000000",
+        "zero": "0.000000",
+        "zero_count": 0
+      },
+      "SUI/USDT": {
+        "known": "1.000000",
+        "rows": 116401,
+        "unknown": "0.000000",
+        "zero": "0.000000",
+        "zero_count": 0
+      },
+      "TAO/USDT": {
+        "known": "1.000000",
+        "rows": 94467,
+        "unknown": "0.000000",
+        "zero": "0.000000",
+        "zero_count": 0
+      },
+      "TIA/USDT": {
+        "known": "1.000000",
+        "rows": 110101,
+        "unknown": "0.000000",
+        "zero": "0.000000",
+        "zero_count": 0
+      },
+      "UNI/USDT": {
+        "known": "1.000000",
+        "rows": 116401,
+        "unknown": "0.000000",
+        "zero": "0.000000",
+        "zero_count": 0
+      },
+      "WIF/USDT": {
+        "known": "1.000000",
+        "rows": 102532,
+        "unknown": "0.000000",
+        "zero": "0.000000",
+        "zero_count": 0
+      },
+      "XRP/USDT": {
+        "known": "1.000000",
+        "rows": 116401,
+        "unknown": "0.000000",
+        "zero": "0.000000",
+        "zero_count": 0
+      },
+      "ZEC/USDT": {
+        "known": "1.000000",
+        "rows": 116401,
+        "unknown": "0.000000",
+        "zero": "0.000000",
+        "zero_count": 0
+      },
+      "ZRO/USDT": {
+        "known": "1.000000",
+        "rows": 87747,
+        "unknown": "0.000000",
+        "zero": "0.000000",
+        "zero_count": 0
+      }
+    },
+    "status": "BLOCKED"
+  },
+  "issues": [
+    {
+      "code": "RZ_INSTRUMENT_SPEC_ABSENT",
+      "detail": "спецификация свойств инструментов не передана: тик оценивается на прогреве (estimated=true) и не переносится в T1",
+      "path": "rz_t0.json",
+      "severity": "warning"
+    },
+    {
+      "code": "RZ_UNIVERSE_SPEC_MISSING",
+      "detail": "период исследовательского набора не зафиксирован: передайте --universe-spec с exchange/market_type/symbols/window",
+      "path": "universe35.json",
+      "severity": "blocking"
+    },
+    {
+      "code": "RZ_TICK_SPEC_UNCONFIRMED",
+      "detail": "подтверждённой спецификации цен нет: шаги оценены на прогреве (estimated=true), для T1 недостаточно",
+      "path": "universe35.json",
+      "severity": "warning"
+    }
+  ],
+  "market_type": "swap",
+  "missing_fields": [
+    "window.start_utc",
+    "window.end_utc"
+  ],
+  "profile_hash": "cc429f8026aa72a975e5ea87a5fd1f7664598859d0583653c67b5b7ca607903b",
+  "schema_version": 1,
+  "status": "BLOCKED",
+  "warmup": {
+    "bars": 916,
+    "composition": "W1 bucket 672 + H4 ATR(14) x 16 + volume SMA(20)",
+    "end_utc": null,
+    "start_utc": null
+  },
+  "window": {
+    "end_utc": null,
+    "start_utc": null
+  }
+}

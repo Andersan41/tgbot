@@ -7,6 +7,7 @@ SKIP/PASS/WOULD_BLOCK/BLOCK/UNKNOWN, коды причин, OFF до регис�
 import importlib.util
 import os
 import sys
+from datetime import timedelta
 from decimal import Decimal as D
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -70,15 +71,21 @@ def pre(**over):
     return d
 
 
+def _closed(idx):
+    """Закрытие слота H1 idx (сетка от 01.01.1970 UTC, A01/2.1.5)."""
+    return rz.utc(1970, 1, 1, 0, 0) + timedelta(hours=int(idx) + 1)
+
+
 def cand(scenario=Scenario.ICT, *, variant="reversal", side=rz.Side.LONG,
          side_price="100", event_ids=("e1",)):
     return rz.ScenarioCandidate(
         symbol="BTC/USDT", tf=rz.TF.H1, created_idx=10, observed_idx=20,
-        observed_at_utc=BASE, as_of_utc=BASE, segment_id="seg",
-        config_hash="h",
+        observed_at_utc=_closed(20), as_of_utc=_closed(20),
+        segment_id="seg", config_hash="h",
         candidate_id=f"cand-{scenario.value}-{variant}-{event_ids}",
         scenario_id=scenario, variant_id=variant, side=side,
-        signal_bar_open_utc=BASE, base_key="base",
+        signal_bar_open_utc=rz.utc(1970, 1, 1, 0, 0) + timedelta(hours=20),
+        base_key="base",
         range_refs=(), zone_refs=("z1",), event_ids=event_ids,
         evidence=None, ref_price=D(side_price),
         d1_zone_aligned=None, h4_zone_depth=None, plan=None)
@@ -90,7 +97,7 @@ def ctx(**over):
     return rz.FilterContext(**base)
 
 
-def pipe(modes=None, *, cfg=None, h4_depth_limit=D("1")):
+def pipe(modes=None, *, cfg=None, h4_depth_limit=D("0.25")):
     return rz.ScenarioFilterPipeline(
         cfg or CFG, modes=modes, h4_depth_limit=h4_depth_limit,
         segment_id="seg", config_hash="h")
@@ -222,6 +229,60 @@ def test_ict_unknown_skips_new_ban():
     assert res.position_count == 1
 
 
+def test_independent_block_beats_unknown_both_orders():
+    """B12: независимый BLOCK обязан оставаться запретом даже при
+    UNKNOWN другого фильтра — в обоих порядках таблицы и для ICT."""
+    # UNKNOWN первичен (d1), BLOCK позже (volume): ICT не возвращается в allowed.
+    modes_u_first = {"d1_zone_aligned": Mode.LIVE,
+                     "volume_engulf_confirm": Mode.LIVE}
+    res = pipe(modes_u_first).evaluate(
+        cand(Scenario.ICT), ctx(d1_available=False, x2_confirm=False))
+    assert by_id(res)["d1_zone_aligned"].result is Decision.UNKNOWN
+    assert by_id(res)["volume_engulf_confirm"].result is Decision.BLOCK
+    assert res.primary.filter_id == "d1_zone_aligned"    # порядок таблицы
+    assert res.primary.result is Decision.UNKNOWN
+    assert res.allowed is False             # BLOCK сильнее ICT-исключения
+    assert res.position_count == 0
+    assert res.unknown_count == 1
+    # Обратный порядок: BLOCK первичен (volume), UNKNOWN позже (min_rr).
+    modes_b_first = {"volume_engulf_confirm": Mode.LIVE,
+                     "min_rr_to_target": Mode.LIVE}
+    res2 = pipe(modes_b_first).evaluate(
+        cand(Scenario.ICT), ctx(x2_confirm=False, rr_net=None))
+    assert res2.primary.filter_id == "volume_engulf_confirm"
+    assert res2.primary.result is Decision.BLOCK
+    assert res2.allowed is False and res2.position_count == 0
+    # Новая ветвь с UNKNOWN первичным и без BLOCK — тоже запрет.
+    res3 = pipe({"d1_zone_aligned": Mode.LIVE}).evaluate(
+        cand(Scenario.DEV, variant="immediate"), ctx(d1_available=False))
+    assert res3.primary.result is Decision.UNKNOWN
+    assert res3.allowed is False
+
+
+def test_unknown_branch_scenario_rejected():
+    """B12: неизвестная ветвь/вариант отклоняется (нет пустого списка
+    предпосылок, дающего молчаливый допуск)."""
+    c_unknown = cand(Scenario.DEV, variant="mystery_mode")
+    res = pipe().evaluate(c_unknown, ctx())
+    assert res.allowed is False and res.position_count == 0
+    assert all(d.result is Decision.SKIP for d in res.decisions)
+    assert all(d.reason_code == "RZ_UNKNOWN_BRANCH" for d in res.decisions)
+    assert res.primary.reason_code == "RZ_UNKNOWN_BRANCH"
+    # CASCADE с неизвестным подвидом / без ветви.
+    for variant in ("trend/unknown_kind", "counter/", "weird", "trend"):
+        c2 = cand(Scenario.CASCADE, variant=variant)
+        r2 = pipe().evaluate(c2, ctx())
+        assert r2.allowed is False
+        assert r2.primary.reason_code == "RZ_UNKNOWN_BRANCH", variant
+    # RETEST-метки (observe/break_close) как ветвь решения не допускаются.
+    r3 = pipe().evaluate(cand(Scenario.RETEST, variant="observe"), ctx())
+    assert r3.allowed is False
+    assert r3.primary.reason_code == "RZ_UNKNOWN_BRANCH"
+    # Известная ветвь с выполненными предпосылками — допускается.
+    r4 = pipe().evaluate(cand(Scenario.DEV, variant="immediate"), ctx())
+    assert r4.allowed is True and r4.position_count == 1
+
+
 def test_error_gives_unavailable_and_warning():
     res = pipe().evaluate(cand(), ctx(error=True))
     assert len(res.decisions) == 1
@@ -260,20 +321,41 @@ def test_d1_zone_aligned_boundaries():
 
 
 def test_h4_zone_depth_mirror_and_threshold():
-    p = pipe({"h4_zone_depth": Mode.LIVE}, h4_depth_limit=D("0.5"))
+    """B12: допустимый предел в [0, 0.5); по умолчанию 0.25. На границе
+    0.25 — PASS, на тик/долю выше — BLOCK; SHORT зеркалит 1−p."""
+    # По умолчанию 0.25 (не 1): ровно 0.25 проходит, 0.2501 — нет.
+    p_def = pipe({"h4_zone_depth": Mode.LIVE})
+    assert p_def.h4_depth_limit == D("0.25")
+    r_eq = by_id(p_def.evaluate(cand(), ctx(h4_p=D("0.25"))))[
+        "h4_zone_depth"]
+    assert r_eq.result is Decision.PASS and r_eq.threshold == D("0.25")
+    r_up = by_id(p_def.evaluate(cand(), ctx(h4_p=D("0.2501"))))[
+        "h4_zone_depth"]
+    assert r_up.result is Decision.BLOCK and r_up.reason_code == "RZ_H4_DEPTH"
+    assert r_up.measured == D("0.2501")
+    # Границы допустимого диапазона предела: 0.5 и отрицательный — ошибка.
+    for bad in (D("0.5"), D("0.6"), D("-0.01")):
+        try:
+            pipe(h4_depth_limit=bad)
+            raise AssertionError("RZ_H4_DEPTH_LIMIT не поднят")
+        except ValueError as e:
+            assert str(e) == "RZ_H4_DEPTH_LIMIT"
+    # Явный предел 0.4: зеркало для SHORT и обе стороны порога.
+    p = pipe({"h4_zone_depth": Mode.LIVE}, h4_depth_limit=D("0.4"))
     r = by_id(p.evaluate(cand(), ctx(h4_p=D("0.6"))))["h4_zone_depth"]
-    assert r.result is Decision.BLOCK
-    assert r.reason_code == "RZ_H4_DEPTH"
-    assert r.measured == D("0.6")
-    assert r.threshold == D("0.5")
+    assert r.result is Decision.BLOCK and r.reason_code == "RZ_H4_DEPTH"
+    assert r.measured == D("0.6") and r.threshold == D("0.4")
     assert by_id(p.evaluate(cand(), ctx(h4_p=D("0.4"))))[
         "h4_zone_depth"].result is Decision.PASS
-    # SHORT зеркалит глубину: 1 - p
     sh = cand(side=rz.Side.SHORT)
     r_sh = by_id(p.evaluate(sh, ctx(h4_p=D("0.6"))))["h4_zone_depth"]
-    assert r_sh.result is Decision.PASS
-    assert r_sh.measured == D("0.4")
+    assert r_sh.result is Decision.PASS and r_sh.measured == D("0.4")
     assert by_id(p.evaluate(sh, ctx(h4_p=D("0.4"))))[
+        "h4_zone_depth"].result is Decision.BLOCK
+    # 1 - 0.61 = 0.39 <= 0.4 — проходит (на тик ближе к границе — отказ).
+    assert by_id(p.evaluate(sh, ctx(h4_p=D("0.61"))))[
+        "h4_zone_depth"].result is Decision.PASS
+    assert by_id(p.evaluate(sh, ctx(h4_p=D("0.59"))))[
         "h4_zone_depth"].result is Decision.BLOCK
 
 

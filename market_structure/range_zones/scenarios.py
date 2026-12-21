@@ -16,10 +16,13 @@ from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal as D
 from typing import Mapping, Optional, Sequence
 
 from .contracts import (
-    Bar, Decision, FilterDecision, Mode, Plan, RangeState, RangeZoneConfig,
-    Scenario, ScenarioCandidate, Side, Stamp, ZoneKind, ZoneState,
-    as_utc, record_id,
+    Bar, Decision, EXPECTED_15M, FilterDecision, Mode, Plan, RangeState,
+    RangeZoneConfig, Scenario, ScenarioCandidate, Side, Stamp, TF, ZoneKind,
+    ZoneState, as_utc, duration, record_id, slot_index,
 )
+from .contracts import _slot_open
+from .candle_volume import CandleVolumeEvaluator
+from .time_gaps import BucketClose, Slot15, TimeGapsState
 
 __all__ = [
     # согласование событий и on_close
@@ -50,7 +53,10 @@ __all__ = [
 
 @dataclass(frozen=True)
 class EventNote:
-    """Неизменяемая ссылка на событие закрытия (согласование 3.6)."""
+    """Неизменяемая ссылка на событие закрытия (согласование 3.6).
+
+    Тип события передаётся отдельным полем ``kind`` — непрозрачный ID
+    не декодируется (B10)."""
 
     event_id: str
     idx: int
@@ -59,6 +65,7 @@ class EventNote:
     test_key: str = ""            # «один и тот же тест» для склейки
     zone_id: Optional[str] = None
     detail: str = ""
+    kind: str = ""                # "zone_reclaim"|"range_reclaim"|"wick_puncture"
 
 
 def agree_event_ids(a: ScenarioCandidate, b: ScenarioCandidate,
@@ -93,18 +100,78 @@ class CloseResult:
     expired: tuple = ()            # (Intention, reason_code)
 
 
-class CloseFlow:
-    """Последовательный обработчик закрытий (раздел 3.6).
+@dataclass(frozen=True)
+class Closure:
+    """Закрытие корзины старшего ТФ в общем проходе M15 (2.1)."""
 
-    Хранит только неизменяемые намерения; на каждом закрытии гасит сроки,
-    отмены и повторные доставки. Кандидат не может опираться на цены позже
-    момента своего разрешения — проверка причинности ``RZ_LOOKAHEAD``.
+    symbol: str
+    tf: TF
+    order: int                     # 0=W1, 1=D1, 2=H4, 3=H1
+    quality: str                   # FULL / PARTIAL / MISSING / RESET
+    bar: Optional[Bar]             # None — непрерывность/полнота не принята
+    bucket: BucketClose
+
+
+@dataclass(frozen=True)
+class FlowCloseResult:
+    """Выдача одного 15m-закрытия: корзины строго W1 → D1 → H4 → H1."""
+
+    cursor_T: datetime
+    closures: tuple = ()
+    emitted: tuple = ()
+    pending: tuple = ()
+    expired: tuple = ()
+    run: int = 0
+
+
+_TF_ORDER = (TF.W1, TF.D1, TF.H4, TF.H1)
+
+
+class CloseFlow:
+    """Единый обработчик закрытий (разделы 2.1, 3.1, 3.6; B09).
+
+    Единый детерминированный вход закрытых 15m-слотов ``on_slot(T, slot)``
+    (через ``time_gaps.TimeGapsState`` с курсором T и сегментом) и прямой
+    шаг по рабочему H4 ``on_close(bar, ...)``. При общем закрытии порядок
+    строгий: W1 → D1 → H4 → H1; рабочие события (RangeEngine,
+    ZoneLifecycleEngine, CandleVolumeEvaluator) получают только H4;
+    M15 не создаёт структурных событий. Отмены и сроки применяются
+    строго до выдачи новых допусков; проверяются инструмент, ТФ, UTC,
+    сегмент и версия профиля.
     """
 
-    def __init__(self, cfg: RangeZoneConfig) -> None:
+    def __init__(self, cfg: RangeZoneConfig, *, symbol: Optional[str] = None,
+                 tf: TF = TF.H4, segment_id: Optional[str] = None,
+                 config_hash: Optional[str] = None) -> None:
         self.cfg = cfg
+        self.symbol = symbol
+        self.tf = TF(tf)
+        if self.tf is not TF.H4:
+            raise ValueError("RZ_WORK_TF_H4")    # рабочая ветвь — только H4
+        self.segment_id = segment_id
+        self.config_hash = config_hash
+        self.gaps = TimeGapsState(cfg=cfg)
+        self.cursor_T: Optional[datetime] = None
         self._pending: list = []
         self._delivered: set = set()
+        self.closures: list = []
+        self.calls = {"range": 0, "zone": 0, "candle": 0}
+        self._ranges: list = []
+        self._zones: list = []
+        self._last_h4: Optional[Bar] = None
+        self._candle = CandleVolumeEvaluator(cfg)
+
+    # ------------------------------------------------------- подключаемые ядра
+
+    def attach_range(self, engine) -> None:
+        """Рабочий RangeEngine(H4): шаг только на закрытии H4."""
+        self._ranges.append(engine)
+
+    def attach_zone(self, engine) -> None:
+        """Рабочий ZoneLifecycleEngine(H4): шаг только на закрытии H4."""
+        self._zones.append(engine)
+
+    # ------------------------------------------------------------ свойства
 
     @property
     def pending(self) -> tuple:
@@ -118,33 +185,44 @@ class CloseFlow:
                parent_lost: bool = False, zone_broken: bool = False) -> None:
         if candidate.candidate_id in self._delivered:
             return                              # повторная доставка гасится
+        if not self._identity_ok(candidate):
+            return                              # чужой инструмент/сегмент/версия
         self._pending.append(Intention(
             candidate=candidate, deadline_idx=deadline_idx,
             parent_lost=parent_lost, zone_broken=zone_broken))
 
-    def on_close(self, bar: Bar, new_candidates: Sequence = ()) -> CloseResult:
-        """Один шаг по закрытому бару: сроки, отмены, выдача кандидатов.
+    def _identity_ok(self, cand: ScenarioCandidate) -> bool:
+        if cand.tf is not self.tf:
+            return False                      # чужой ТФ (H1/M15) в H4-ветви
+        if self.symbol is not None and cand.symbol != self.symbol:
+            return False
+        if self.segment_id is not None and cand.segment_id != self.segment_id:
+            return False
+        if self.config_hash is not None and cand.config_hash != self.config_hash:
+            return False
+        return True
 
-        События с индексом позже ``bar.idx`` недопустимы — это заглядывание
-        вперёд (``RZ_LOOKAHEAD``).
-        """
+    # ------------------------------------------------------ прямой шаг H4
+
+    def on_close(self, bar: Bar, new_candidates: Sequence = (),
+                 parent_lost: bool = False,
+                 zone_broken: bool = False) -> CloseResult:
+        """Один шаг по закрытому рабочему H4: сроки и отмены строго ДО
+        выдачи новых допусков. События с индексом позже ``bar.idx`` —
+        ``RZ_LOOKAHEAD``; чужой инструмент/сегмент/версия отбрасываются."""
+        if bar.tf is not self.tf:
+            raise ValueError("RZ_WORK_TF")       # другой ТФ в рабочей ветви
+        if self.symbol is not None and bar.symbol != self.symbol:
+            raise ValueError("RZ_SYMBOL_MISMATCH")
         emitted: list = []
         expired: list = []
         still: list = []
-        # 1. Новые кандидаты: причинность и дедуп повторной доставки.
-        for cand in new_candidates:
-            if cand.observed_idx > bar.idx:
-                raise ValueError("RZ_LOOKAHEAD")
-            if cand.candidate_id in self._delivered:
-                continue
-            self._delivered.add(cand.candidate_id)
-            emitted.append(cand)
-        # 2. Сроки и отмены (последний допустимый бар включительно).
+        # 1. Отмены и сроки — раньше любых новых допусков.
         for it in self._pending:
-            if it.parent_lost:
+            if parent_lost or it.parent_lost:
                 expired.append((it, "PARENT_LOST"))
                 continue
-            if it.zone_broken:
+            if zone_broken or it.zone_broken:
                 expired.append((it, "ZONE_BROKEN"))
                 continue
             if bar.idx > it.deadline_idx:
@@ -152,9 +230,90 @@ class CloseFlow:
                 continue
             still.append(it)
         self._pending = still
+        # 2. Новые кандидаты: причинность, идентичность, дедуп.
+        for cand in new_candidates:
+            if cand.observed_idx > bar.idx:
+                raise ValueError("RZ_LOOKAHEAD")
+            if not self._identity_ok(cand):
+                continue
+            if cand.candidate_id in self._delivered:
+                continue
+            self._delivered.add(cand.candidate_id)
+            emitted.append(cand)
         return CloseResult(emitted=tuple(emitted),
                            pending=tuple(self._pending),
                            expired=tuple(expired))
+
+    # --------------------------------------------------- единый вход M15 (2.1)
+
+    def _bar_from_bucket(self, bc: BucketClose) -> Optional[Bar]:
+        tf = bc.tf
+        if tf is TF.M15 or bc.present == 0:
+            return None
+        if tf in (TF.H1, TF.H4):
+            if bc.present != EXPECTED_15M[tf] or bc.quality != "FULL":
+                return None                      # непрерывность оборвана
+            partial = False
+        else:                                    # D1/W1: partial — помеченный
+            if bc.quality not in ("FULL", "PARTIAL"):
+                return None                      # MISSING/RESET -> без бара
+            partial = bc.quality == "PARTIAL"
+        if bc.o is None or bc.c is None or bc.v is None:
+            return None
+        idx = slot_index(bc.start, tf)
+        return Bar(symbol=self.symbol or "UNKNOWN/USDT", tf=tf, idx=idx,
+                   open_ts=as_utc(bc.start), o=bc.o, h=bc.h, l=bc.l,
+                   c=bc.c, v=bc.v, present_15m=bc.present,
+                   partial_htf_bucket=partial)
+
+    def _run_working_h4(self, bar: Bar) -> None:
+        """Рабочий H4: ядро (RangeEngine, ZoneLifecycleEngine, X-2) — здесь
+        и только здесь; M15/H1 структурных сигналов не формируют."""
+        for eng in self._ranges:
+            eng.on_bar(bar)
+            self.calls["range"] += 1
+        for eng in self._zones:
+            eng.on_contact(bar)
+            self.calls["zone"] += 1
+        if self._last_h4 is not None:
+            self._candle.evaluate(self._last_h4, bar, Side.LONG)
+            self.calls["candle"] += 1
+        self._last_h4 = bar
+
+    def on_slot(self, T: datetime, slot: Optional[Slot15],
+                new_candidates: Sequence = (),
+                parent_lost: bool = False,
+                zone_broken: bool = False) -> FlowCloseResult:
+        """Единый вход закрытого 15m-слота ``[T−15m, T)`` или его
+        доказанного отсутствия. Закрытия выдаются строго в порядке
+        W1 → D1 → H4 → H1; рабочие ядра двигаются только на H4."""
+        T = as_utc(T)
+        run, _resets, closed = self.gaps.on_slot(T, slot)
+        self.cursor_T = T
+        out: list = []
+        emitted: list = []
+        expired: list = []
+        for order, tf in enumerate(_TF_ORDER):
+            for bc in closed:
+                if bc.tf is not tf:
+                    continue
+                bar = self._bar_from_bucket(bc)
+                cl = Closure(symbol=self.symbol or "", tf=tf, order=order,
+                             quality=bc.quality, bar=bar, bucket=bc)
+                out.append(cl)
+                self.closures.append(cl)
+                if tf is TF.H4 and bar is not None:
+                    self._run_working_h4(bar)
+                    res = self.on_close(bar, new_candidates=new_candidates,
+                                        parent_lost=parent_lost,
+                                        zone_broken=zone_broken)
+                    emitted.extend(res.emitted)
+                    expired.extend(res.expired)
+                    new_candidates = ()          # только на этом H4-закрытии
+        return FlowCloseResult(cursor_T=T, closures=tuple(out),
+                               emitted=tuple(emitted),
+                               pending=tuple(self._pending),
+                               expired=tuple(expired), run=run)
 
 
 # ===========================================================================
@@ -541,27 +700,38 @@ def pair_rule_close_below(rule: str, side: Side, d1: D, d2: D, u1: D,
 
 
 def pair_location_ok(rule: str, side: Side, q: D, *, u1: D, u2: D,
-                     d1: D, d2: D, m4: D) -> bool:
-    """pair_location: оба p4(ui)>q (продажа) или min(d1,d2)>M4 (whole_half);
-    зеркально для покупки. Правило ``q_<значение>`` задаёт q явно."""
+                     d1: D, d2: D, m4: D,
+                     d4: Optional[D] = None,
+                     u4: Optional[D] = None) -> bool:
+    """pair_location (3.6/B11): правило задаётся именем режима матрицы.
+
+    ``high_gt_0.5`` / ``high_gt_0.6`` / ``high_gt_0.7`` — оба
+    ``p4(ui, D4, U4) > q`` при продаже либо оба ``p4(di, D4, U4) < 1−q``
+    при покупке; ``whole_half`` — вся структура в половине родителя.
+    ``D4``/``U4`` — общий родитель H4 (parent.dr_low/dr_high); нормировка
+    строго по нему, а не по самой структуре."""
     sell = side is Side.SHORT
     if rule == "whole_half":
         if sell:
             return min(d1, d2) > m4
         return max(u1, u2) < m4
-    if rule.startswith("q_"):
+    if rule.startswith("high_gt_"):
         try:
-            q_val = D(rule[2:])
+            q_val = D(rule[len("high_gt_"):])
         except Exception as e:  # noqa: BLE001
             raise ValueError("RZ_BAD_PAIR_LOCATION") from e
+        if q_val != q:
+            raise ValueError("RZ_BAD_PAIR_LOCATION")
     elif rule == "high_gt_q":
         q_val = q
     else:
         raise ValueError("RZ_BAD_PAIR_LOCATION")
+    if d4 is None or u4 is None:
+        raise ValueError("RZ_PAIR_LOCATION_RANGE")
     if sell:
-        return p4(u1, d1, u1) > q_val and p4(u2, d2, u2) > q_val
-    return p4(d1, d1, u1) < D(1) - q_val and \
-        p4(d2, d2, u2) < D(1) - q_val
+        return p4(u1, d4, u4) > q_val and p4(u2, d4, u4) > q_val
+    return p4(d1, d4, u4) < D(1) - q_val and \
+        p4(d2, d4, u4) < D(1) - q_val
 
 
 def target_still_ahead(side: Side, *, first_anchor_high: Optional[D],
@@ -612,11 +782,22 @@ def counter_pair_valid(r1: HourlyStructure, r2: HourlyStructure,
         else opposite_between
     if opp:
         return False, "RZ_PAIR_INTERLEAVED"
-    if r1.contacts_low < 1 or r1.contacts_high < 1:
-        # weak_first допускает недостающий контакт только у R1 — здесь
-        # проверяются базовые «по два контакта», слабость помечается отдельно.
-        if cfg.pair_rule != "weak_first":
+    # Контакты: по два у обеих структур; weak_first допускает отсутствие
+    # только одного у R1 (нижнего для продажи, верхнего для покупки).
+    if r2.contacts_low < 2 or r2.contacts_high < 2:
+        return False, "RZ_PAIR_CONTACTS"
+    if cfg.pair_rule == "weak_first":
+        # Продажа внутри бычьего 4h (parent.side LONG) — допустимо
+        # отсутствие нижнего контакта R1; покупка внутри медвежьего —
+        # отсутствие верхнего.
+        if parent.side is Side.LONG:
+            ok_weak = r1.contacts_high >= 2
+        else:
+            ok_weak = r1.contacts_low >= 2
+        if not ok_weak:
             return False, "RZ_PAIR_CONTACTS"
+    elif r1.contacts_low < 2 or r1.contacts_high < 2:
+        return False, "RZ_PAIR_CONTACTS"
     if now_slot < r2.confirm_idx:
         return False, "RZ_PAIR_NOT_CONFIRMED"
     return True, "OK"
@@ -730,10 +911,14 @@ def counter_entry(variant: str, *, ob: Optional[ZoneRef],
 def _stamp_fields(symbol: str, tf, created_idx: int, observed_idx: int,
                   observed_ts: datetime, segment_id: str,
                   config_hash: str) -> dict:
+    """Штампы записи: момент наблюдения — закрытие слота observed_idx
+    (A01 п.2.1.5: observed_at == open(observed_idx)+duration(tf))."""
+    t = TF(tf)
+    closed = _slot_open(observed_idx, t) + duration(t)
     return dict(symbol=symbol, tf=tf, created_idx=created_idx,
                 observed_idx=observed_idx,
-                observed_at_utc=as_utc(observed_ts),
-                as_of_utc=as_utc(observed_ts),
+                observed_at_utc=closed,
+                as_of_utc=closed,
                 segment_id=segment_id, config_hash=config_hash)
 
 
@@ -762,7 +947,8 @@ def gen_ict_reversal(*, event: EventNote, level: D, zones: Sequence[ZoneRef],
         (event.event_id, *interactions,
          *( (internal_sweep_id,) if internal_sweep_id else ()))))
     for z in sorted(linked, key=lambda x: x.zone_id):
-        cid = record_id("cand", Scenario.ICT.value, event.event_id, z.zone_id)
+        cid = record_id("cand", Scenario.ICT.value, symbol, TF(tf).value,
+                        segment_id, config_hash, event.event_id, z.zone_id)
         if cid in (x.candidate_id for x in out):
             continue
         cand = ScenarioCandidate(
@@ -805,19 +991,28 @@ def gen_deviation_reclaim(*, event: EventNote, side: Side, ref_price: D,
     """
     if event.idx > now_idx:
         raise ValueError("RZ_LOOKAHEAD")
-    if event.detail == "wick_puncture":
+    if event.detail == "wick_puncture" or event.kind == "wick_puncture":
         return ()                      # отдельное событие уровня
-    is_range_edge = event.scenario is Scenario.DEV and \
-        event.event_id.startswith("RANGE_")
-    if is_range_edge or range_id is not None:
-        if dr_break_mode == "immediate":
-            # В immediate режиме закрытие за краем — инвалидация, не возврат.
-            if event.event_id.startswith("RANGE_"):
-                return ()
+    if dr_break_mode not in ("immediate", "reclaim_window"):
+        raise ValueError("RZ_BAD_DR_BREAK_MODE")
+    # Тип границы берётся из типизированного поля события, а не из
+    # непрозрачного префикса ID (B10).
+    if event.kind == "range_reclaim":
+        is_range_edge = True
+    elif event.kind == "zone_reclaim":
+        is_range_edge = False
+    else:
+        is_range_edge = range_id is not None and event.scenario is Scenario.DEV \
+            and event.kind == ""
+    if is_range_edge and dr_break_mode == "immediate":
+        # В immediate режиме закрытие за краем — инвалидация, не возврат DR.
+        return ()
     cause = event.test_key or event.event_id
     zone_id = zone.zone_id if zone is not None else None
-    cid = record_id("cand", Scenario.DEV.value, cause,
-                    zone_id or range_id or "level")
+    cid = record_id("cand", Scenario.DEV.value, symbol, TF(tf).value,
+                    segment_id, config_hash, cause,
+                    zone_id or range_id or "level",
+                    "range" if is_range_edge else "zone")
     cand = ScenarioCandidate(
         **_stamp_fields(symbol, tf, event.idx, event.idx, event.ts,
                         segment_id, config_hash),
@@ -859,14 +1054,21 @@ def gen_break_and_retest(*, event: EventNote, zone: ZoneRef,
         raise ValueError("RZ_LOOKAHEAD")
     if not (break_idx < first_contact_idx <= observed_idx):
         return ()
-    if zone.state is not ZoneState.BROKEN:
+    # Только подтверждённый обратный ретест (FLIP_RETESTED) новой роли:
+    # не BROKEN и не свеча самого пробоя (B10).
+    if zone.state is not ZoneState.RETESTED:
+        return ()
+    if observed_idx <= break_idx:
         return ()
     if zone_entry in ("observe", "break_close"):
         return ()                      # только метки, сделки нет
-    if zone_entry == "retest_close" and reaction_ok is not True:
+    if zone_entry != "retest_close":
+        return ()
+    if reaction_ok is not True:
         return ()                      # ждём реакцию (отбой)
-    cid = record_id("cand", Scenario.RETEST.value, zone.zone_id,
-                    str(first_contact_idx))
+    cid = record_id("cand", Scenario.RETEST.value, symbol,
+                    TF(tf).value, segment_id, config_hash,
+                    zone.zone_id, str(break_idx), str(first_contact_idx))
     cand = ScenarioCandidate(
         **_stamp_fields(symbol, tf, break_idx, observed_idx, event.ts,
                         segment_id, config_hash),
@@ -937,8 +1139,20 @@ def gen_cascade_trend(*, parent: RangeRef, context_dir: str,
             return ()
         if h1.ob.side is not parent.side:
             return ()
-        # Тест на f=want_f: цена коснулась E(f) зоны 4h.
+        # У этих ветвей, как и у h1_close: свип и BOS одной ноги,
+        # lo4<=L[a1]<=hi4 (LONG) / зеркально и пересечение OB с зоной 4h.
         zone = confirmed[0]
+        if h1.bos_leg_low is None or h1.bos_leg_high is None:
+            return ()
+        if parent.side is Side.LONG:
+            inside = zone.lo <= h1.bos_leg_low <= zone.hi
+        else:
+            inside = zone.lo <= h1.bos_leg_high <= zone.hi
+        if not inside:
+            return ()
+        if max(h1.ob.lo, zone.lo) > min(h1.ob.hi, zone.hi):
+            return ()
+        # Тест на f=want_f: цена коснулась E(f) зоны 4h.
         e_f = zone_entry(zone.lo, zone.hi, want_f, parent.side)
         if h1.ob_test_price is None or h1.ob_test_price != e_f:
             return ()
@@ -1012,6 +1226,14 @@ def gen_cascade_counter(*, pair: PairState, parent: RangeRef,
     """
     if now_idx < 0:
         raise ValueError("RZ_BAD_INDEX")
+    # Одна действующая версия родителя H4 и согласованные t1/t2 (B11).
+    if (pair.parent.range_id != parent.range_id
+            or pair.parent.version != parent.version):
+        return ()
+    if pair.t1 != pair.r1.confirm_idx or pair.t2 != pair.r2.confirm_idx:
+        return ()
+    if not (pair.t1 < pair.t2 <= now_slot):
+        return ()
     ok, reason = counter_pair_valid(pair.r1, pair.r2, parent, cfg,
                                     now_slot=now_slot)
     if not ok:
@@ -1108,6 +1330,18 @@ REQUIRED_PRECONDITIONS: dict = {
                                     "target_unbroken"),
 }
 
+# Известные варианты внутри ветвей (B12): неизвестная ветвь отклоняется,
+# пустой список предпосылок больше не даёт молчаливого допуска.
+_KNOWN_VARIANTS: dict = {
+    (Scenario.ICT, ""): ("reversal",),
+    (Scenario.DEV, ""): ("reclaim_window", "immediate"),
+    (Scenario.RETEST, ""): ("retest_close",),
+    (Scenario.CASCADE, "trend"): ("direct", "h1_edge", "h1_quarter",
+                                  "h1_ce", "h1_close", "h1_zone"),
+    (Scenario.CASCADE, "counter"): ("fib_only", "ob_only", "ob_first",
+                                    "best_known_rr"),
+}
+
 _PRECONDITION_REASON: dict = {
     "reversal_chain": "RZ_NO_REVERSAL_CHAIN",
     "full_data": "RZ_DATA_INCOMPLETE",
@@ -1184,7 +1418,7 @@ class ScenarioFilterPipeline:
 
     def __init__(self, cfg: RangeZoneConfig, *,
                  modes: Optional[Mapping[str, Mode]] = None,
-                 h4_depth_limit: D = D("1"),
+                 h4_depth_limit: D = D("0.25"),
                  segment_id: str = "seg",
                  config_hash: str = "h") -> None:
         self.cfg = cfg
@@ -1198,6 +1432,10 @@ class ScenarioFilterPipeline:
             if fid == "anti_climax_filter" and mode is not Mode.OFF \
                     and cfg.spike_policy == "off":
                 raise ValueError("RZ_SPIKE_POLICY")
+        # Порог глубины H4 по умолчанию 0.25; допустимый диапазон [0, 0.5) (B12).
+        if not isinstance(h4_depth_limit, D) or not h4_depth_limit.is_finite() \
+                or not (D(0) <= h4_depth_limit < D("0.5")):
+            raise ValueError("RZ_H4_DEPTH_LIMIT")
         self.h4_depth_limit = h4_depth_limit
         self.segment_id = segment_id
         self.config_hash = config_hash
@@ -1213,11 +1451,26 @@ class ScenarioFilterPipeline:
                                  "RZ_UNAVAILABLE", None, None)
             return PipelineResult(candidate.candidate_id, (dec,), dec,
                                   False, 0, 0, True)
-        # Жёсткие предпосылки: отсутствие -> SKIP с причиной.
-        key = (candidate.scenario_id,
-               "" if candidate.scenario_id is not Scenario.CASCADE
-               else candidate.variant_id.split("/")[0])
-        required = REQUIRED_PRECONDITIONS.get(key, ())
+        # Жёсткие предпосылки: неизвестная ветвь отклоняется, отсутствие
+        # предпосылки -> SKIP с причиной.
+        if candidate.scenario_id is Scenario.CASCADE:
+            parts = candidate.variant_id.split("/", 1)
+            key = (Scenario.CASCADE, parts[0] if parts else "")
+            branch = parts[1] if len(parts) == 2 else ""
+        else:
+            key = (candidate.scenario_id, "")
+            branch = candidate.variant_id
+        known = (key in REQUIRED_PRECONDITIONS
+                 and branch in _KNOWN_VARIANTS.get(key, ()))
+        if not known:
+            decs = tuple(
+                self._decision(candidate, fid, self.modes[fid],
+                               Decision.SKIP, "RZ_UNKNOWN_BRANCH",
+                               None, None)
+                for fid in FILTER_ORDER)
+            return PipelineResult(candidate.candidate_id, decs, decs[0],
+                                  False, 0, 0, False)
+        required = REQUIRED_PRECONDITIONS[key]
         failed = [pid for pid in required
                   if not ctx.preconditions.get(pid, False)]
         if failed:
@@ -1236,15 +1489,14 @@ class ScenarioFilterPipeline:
         blocked = any(d.result is Decision.BLOCK for d in decs)
         unknowns = [d for d in decs if d.result is Decision.UNKNOWN]
         unknown_count = len(unknowns)
+        # Независимый BLOCK остаётся запретом при любом UNKNOWN другого
+        # фильтра, независимо от порядка в таблице (B12).
         allowed = not blocked
-        if primary is not None and primary.result is Decision.UNKNOWN:
-            if candidate.scenario_id is Scenario.ICT:
-                # ICT: пропустить новый запрет, поднять счётчик.
-                allowed = True
-            else:
-                allowed = False        # новая ветвь с обязательным условием
-        if failed:
-            allowed = False
+        if not blocked and primary is not None \
+                and primary.result is Decision.UNKNOWN:
+            # ICT: первичный UNKNOWN — счётчик, не запрет; новая ветвь с
+            # обязательным условием не допускается.
+            allowed = candidate.scenario_id is Scenario.ICT
         position_count = 1 if allowed else 0
         return PipelineResult(candidate.candidate_id, decs, primary, allowed,
                               position_count, unknown_count, False)

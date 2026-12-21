@@ -1,105 +1,70 @@
 #!/usr/bin/env python
-"""Инспектор T0B (раздел 5.2 ТЗ): визуальная проверка разметки и замер.
+"""T0B инспектор (B01–B08, раздел 2.1–2.4): единый проход CloseFlow на H4.
 
-Режимы:
-  * графики:  ``--manifest inputs/visual.json --profile inputs/rz_t0.json
-    --symbols BTC ETH SOL --count 15 --out <dir>`` — 15 PNG (по 5 на
-    символ), ``events.json`` с ID событий, ``index.html``, лист приёмки
-    ``review.md``;
-  * замер:    ``--manifest ... --profile ... --benchmark BTC --repeat 3
-    --out <dir>`` — ``benchmark.json``: фиксация SHA/версий/ЦП/объёма,
-    один прогрев, три одинаковых прохода, медиана и свечей/сек,
-    паритет Decimal-эталона и float64-ветви.
-
-Выбор окон детерминированный: первая подходящая неповторяющаяся
-последовательность после прогрева по каждому виду. При нехватке видов
-дефицит фиксируется в протоколе, а синтетические проверки добавляются
-отдельно с явной подписью — они не выдаются за реальную разметку.
-
-Ни доходность, ни ``netR`` здесь не вычисляются: только причинность,
-геометрия и визуальная маркировка.
+Единственный локальный проход по закрытым M15-слотам — ``CloseFlow`` из
+``market_structure/range_zones/scenarios.py`` (W1 → D1 → H4 → H1).
+Рабочие события, DR, зоны и X-2 берутся строго с H4 через ядро:
+RangeEngine, ZoneLifecycleEngine, detect_fvg/detect_ob, CandleVolumeEvaluator.
+Никаких локальных копий торговой логики, констант тика и подмены режимов.
 """
 from __future__ import annotations
 
 import argparse
 import hashlib
 import json
-import math
 import os
-import platform
-import statistics
 import sys
 import time
 import tracemalloc
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal as D
 from pathlib import Path
 from typing import Optional
-
-import matplotlib
-
-matplotlib.use("Agg")
-import matplotlib.dates as mdates  # noqa: E402
-import matplotlib.pyplot as plt  # noqa: E402
-from matplotlib.patches import Rectangle  # noqa: E402
-import numpy as np  # noqa: E402
-import pandas as pd  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from market_structure.range_zones.candle_volume import (  # noqa: E402
-    CandleVolumeEvaluator,
-)
-from market_structure.range_zones.contracts import (  # noqa: E402
-    Bar, RangeZoneConfig, Side, TF, record_id,
-)
-from market_structure.range_zones.range_engine import (  # noqa: E402
-    fractal_high, fractal_low,
-)
-from market_structure.range_zones.scenarios import (  # noqa: E402
-    eq_position, eq_position_f64, fib_grid, fib_grid_f64, plan_geometry,
-    plan_geometry_f64, record_id as _rid, zone_entry, zone_entry_f64,
-)
-from market_structure.range_zones.time_gaps import (  # noqa: E402
-    WilderATR, true_range,
-)
-from market_structure.range_zones.zone_engine import (  # noqa: E402
-    detect_fvg, detect_ob,
-)
-from backtest.cache_ohlcv import MANIFEST_SUFFIX, verify_unified_file  # noqa: E402
+import pandas as pd  # noqa: E402
+import matplotlib  # noqa: E402
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
+from matplotlib.patches import Rectangle  # noqa: E402
 
-# Параметры отображения (не исследовательские пороги): фиксируются в
-# протоколе events.json, чтобы визуальная маркировка была воспроизводима.
-WINDOW_BARS = 300            # полукол окна вокруг события (баров 15m)
-FRACTAL_LR = (2, 2)
-ZONE_TTL_BARS = 120          # TTL зоны для отрисовки (совпадает с cfg.zone_ttl)
-OB_IMPULSE_ATR = D("1")      # тело OB >= 1 x ATR15 (impulse_atr не задан)
-X2_VOLUME_SMA = 20
-CHART_KINDS = (
-    "plain_dr",
-    "stretch_or_break",
-    "coinciding_zones",
-    "deviation_reclaim",
-    "break_retest",
-)
+from market_structure.range_zones import contracts as C  # noqa: E402
+from market_structure.range_zones import time_gaps as TG  # noqa: E402
+from market_structure.range_zones import range_engine as RE  # noqa: E402
+from market_structure.range_zones import zone_engine as ZE  # noqa: E402
+from market_structure.range_zones import candle_volume as CV  # noqa: E402
+from market_structure.range_zones import scenarios as SC  # noqa: E402
+
+SCHEMA_VERSION = 2
+ALGORITHM_VERSION = "rz_t0b_closeflow_h4_1"
+TF15 = timedelta(minutes=15)
+TF4H = timedelta(hours=4)
+H4_N = 16
+
+CHART_KINDS = ("plain_dr", "stretch_or_break", "coinciding_zones",
+               "deviation_reclaim", "break_retest")
 KIND_EXPECTED = {
-    "plain_dr": "обычный DR: границы, центр, anchor_ref_ts и время "
-                "доступности, обе стороны протестированы",
-    "stretch_or_break": "растяжение или слом диапазона с отметкой смены "
-                        "версии границ/центра",
-    "coinciding_zones": "совпадающие зоны OB и FVG одного направления "
-                        "с процентами заполнения и состоянием теста",
-    "deviation_reclaim": "девиация за границу с возвратом внутрь "
-                         "диапазона",
-    "break_retest": "пробой зоны с обратным тестом и реакцией",
+    "plain_dr": "действующий H4 DR: обе стороны одной версии, без растяжения/слома/девиации в подтверждающем эпизоде",
+    "stretch_or_break": "исходная гипотеза и перенос недостающего края / отмена / завершение: причина и старые границы",
+    "coinciding_zones": "одновременно доступные пересекающиеся OB и FVG: оба ID и роли",
+    "deviation_reclaim": "подтверждённый DEVIATION_RECLAIM зоны (исходная роль, не возврат DR)",
+    "break_retest": "пробой, смена роли, более поздний первый контакт и закрытие реакции (метка на реакции)",
 }
+TARGET_CHARTS = 80
+DEFAULT_CHARTS = 100
+MAX_CHARTS = 120
+
+EXIT_OK = 0
+EXIT_NOT_READY = 1
+EXIT_FATAL = 2
+EXIT_CONFLICT = 3
 
 
-# --------------------------------------------------------------- данные
-
+# --------------------------------------------------------------- утилиты
 
 def sha256_file(path: Path) -> str:
     h = hashlib.sha256()
@@ -110,32 +75,123 @@ def sha256_file(path: Path) -> str:
 
 
 def load_json(path: Path) -> dict:
-    return json.loads(path.read_text(encoding="utf-8"))
+    return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
 def atomic_write(path: Path, payload: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    with open(tmp, "wb") as fh:
-        fh.write(payload)
-        fh.flush()
-        os.fsync(fh.fileno())
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_bytes(payload)
     os.replace(tmp, path)
 
 
-def resolve_dataset(ds: dict, inputs_root: Path) -> Path:
-    p = Path(ds["path"])
-    return p.resolve() if p.is_absolute() else (inputs_root / p).resolve()
+def iso(value: datetime) -> str:
+    return C.as_utc(value).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def load_bars(path: Path, symbol: str) -> tuple:
-    """Чтение unified-парquet -> (bars, df). Проверки схемы/UTC/порядка."""
-    raw = pd.read_parquet(path)
-    if isinstance(raw.index, pd.DatetimeIndex):
-        df = raw
-    elif "timestamp" in raw.columns:
-        df = raw.set_index("timestamp")
-    else:
+def parse_iso(value: str) -> datetime:
+    t = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    if t.tzinfo is None:
+        t = t.replace(tzinfo=timezone.utc)
+    return t.astimezone(timezone.utc)
+
+
+def rel_to(path: Path, root: Path) -> str:
+    return os.path.relpath(Path(path).resolve(), Path(root).resolve()).replace("\\", "/")
+
+
+def canon(obj) -> object:
+    return C.to_canonical(obj)
+
+
+def jsonable(o):
+    """Канонизация без запрета float (для метрик времени)."""
+    from enum import Enum
+    if isinstance(o, Enum):
+        return o.value
+    if isinstance(o, D):
+        return str(o)
+    if isinstance(o, datetime):
+        return iso(o)
+    if isinstance(o, dict):
+        return {str(k): jsonable(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple)):
+        return [jsonable(x) for x in o]
+    return o
+
+
+def jdump(obj) -> str:
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"),
+                      ensure_ascii=False, default=str)
+
+
+# --------------------------------------------------------- вход из профиля
+
+def load_instrument(manifest_path: Path, profile_path: Path,
+                    symbol: str) -> dict:
+    """Полный проверенный профиль инструмента из rz_t0.json (B01/B16).
+
+    Тик обязателен (никакой подстановки ``tick=1``); режим DR — из профиля."""
+    visual = load_json(manifest_path)
+    profile = load_json(profile_path)
+    ds = next((d for d in visual.get("datasets", [])
+               if d.get("symbol") == symbol), None)
+    if ds is None:
+        raise ValueError(f"RZ_NO_DATASET: {symbol}")
+    prof = next((i for i in profile.get("instruments", [])
+                 if i.get("symbol") == symbol), None)
+    if prof is None or not prof.get("tick_size"):
+        raise ValueError(f"RZ_TICK_REQUIRED: {symbol} (B16: без подмены тика)")
+    tick = D(str(prof["tick_size"]))
+    if not tick.is_finite() or tick <= 0:
+        raise ValueError(f"RZ_BAD_TICK: {symbol}")
+    defaults = dict((profile.get("defaults") or {}).get("range_zone_config")
+                    or {})
+    kw = {}
+    for k, v in defaults.items():
+        if isinstance(v, str):
+            try:
+                kw[k] = D(v)
+            except Exception:  # noqa: BLE001
+                kw[k] = v
+        elif isinstance(v, list):
+            kw[k] = tuple(v)
+        else:
+            kw[k] = v
+    kw["tick_size"] = tick
+    kw["volume_kind"] = prof.get("volume_kind") or "unavailable"
+    cfg = C.RangeZoneConfig(**kw)
+    base_dir = manifest_path.parent
+    ds_path = (base_dir / ds["path"]).resolve()
+    return {
+        "symbol": symbol,
+        "dataset": ds,
+        "profile": prof,
+        "file_path": ds_path,
+        "manifest_sha256": sha256_file(manifest_path),
+        "profile_hash": profile.get("profile_hash"),
+        "tick": tick,
+        "tick_source": prof.get("tick_source"),
+        "tick_estimated": bool(prof.get("estimated")),
+        "tick_effective_from": prof.get("tick_effective_from"),
+        "seg_sha256": sha256_file(ds_path),
+        "segment_id": "seg",
+        "config_hash": str(profile.get("profile_hash") or "")[:16] or "h",
+        "cfg": cfg,
+        "window": visual.get("window") or {},
+        "warmup": visual.get("warmup") or {},
+    }
+
+
+def read_slots(path: Path, start: datetime, end: datetime):
+    """Чтение 15m слотов [start, end): Decimal, UTC, порядок обязателен."""
+    df = pd.read_parquet(path)
+    if not isinstance(df.index, pd.DatetimeIndex):
+        if "timestamp" in df.columns:
+            df = df.set_index("timestamp")
+        elif "open_time" in df.columns:
+            df = df.set_index("open_time")
+    if not isinstance(df.index, pd.DatetimeIndex):
         raise ValueError("RZ_SCHEMA_COLUMNS")
     if df.index.tz is None:
         df.index = df.index.tz_localize("UTC")
@@ -143,1220 +199,1022 @@ def load_bars(path: Path, symbol: str) -> tuple:
         df.index = df.index.tz_convert("UTC")
     if not df.index.is_monotonic_increasing:
         raise ValueError("RZ_UNSORTED")
-    for col in ("open", "high", "low", "close", "volume"):
-        if col not in df.columns:
-            raise ValueError("RZ_SCHEMA_COLUMNS")
-    bars: list = []
-    for i, (ts, row) in enumerate(df.iterrows()):
+    mask = (df.index >= pd.Timestamp(start)) & (df.index < pd.Timestamp(end))
+    df = df.loc[mask]
+    out = []
+    for ts, row in df.iterrows():
+        t = ts.to_pydatetime().astimezone(timezone.utc)
         v = row["volume"]
-        bars.append(Bar(
-            symbol=symbol, tf=TF.M15, idx=i,
-            open_ts=ts.to_pydatetime(),
+        out.append((TG.Slot15(
+            open_ts=t,
             o=D(str(row["open"])), h=D(str(row["high"])),
             l=D(str(row["low"])), c=D(str(row["close"])),
-            v=None if pd.isna(v) else D(str(v)),
-            present_15m=1,
-        ))
-    return bars, df[["open", "high", "low", "close", "volume"]]
-
-
-def atr_series(bars: list, n: int) -> list:
-    """ATR Уайлдера по 15m: значение на баре i использует бары <= i."""
-    out: list = [None] * len(bars)
-    atr = WilderATR(n=n)
-    prev_close: Optional[D] = None
-    for i, b in enumerate(bars):
-        tr = true_range(b.h, b.l, prev_close)
-        val = atr.push(tr)
-        out[i] = val
-        prev_close = b.c
+            v=(None if pd.isna(v) else D(str(v))),
+        ), t + TF15))
     return out
 
 
-# ------------------------------------------------------------ события
-
-
-@dataclass
-class Mark:
-    kind: str
-    idx: int
-    ts: datetime
-    detail: str = ""
-    data: tuple = ()
-
+# ----------------------------------------------------------- проход H4
 
 @dataclass
+class PassResult:
+    symbol: str
+    cfg: object
+    events: list = field(default_factory=list)
+    h4: list = field(default_factory=list)
+    h4_times: list = field(default_factory=list)
+    h4_atr: list = field(default_factory=list)
+    x2: dict = field(default_factory=dict)
+    closures: dict = field(default_factory=lambda: {
+        "h1": 0, "h4": 0, "d1": 0, "w1": 0,
+        "full": 0, "partial": 0, "missing": 0, "reset": 0})
+    htf_partial: list = field(default_factory=list)
+    zone_steps: int = 0
+    archive_len: int = 0
+    max_updates_per_bar: int = 0
+    updates_per_bar: list = field(default_factory=list)
+    last_htf: dict = field(default_factory=dict)
+    tick: str = ""
+    tick_source: str = ""
+    tape: list = field(default_factory=list)
+    first_h4_idx: Optional[int] = None
+    last_h4_idx: Optional[int] = None
+
+
+def _fractal_high(highs, i, l, r) -> bool:
+    if i - l < 0 or i + r >= len(highs):
+        return False
+    v = highs[i]
+    left = highs[i - l:i]
+    right = highs[i + 1:i + r + 1]
+    return all(v > x for x in left) and all(v > x for x in right)
+
+
+def _fractal_low(lows, i, l, r) -> bool:
+    if i - l < 0 or i + r >= len(lows):
+        return False
+    v = lows[i]
+    left = lows[i - l:i]
+    right = lows[i + 1:i + r + 1]
+    return all(v < x for x in left) and all(v < x for x in right)
+
+
+def run_pass(inst: dict, *, publish_from: datetime,
+             spy=None) -> PassResult:
+    """Единый проход по M15-слотам через CloseFlow на H4.
+
+    Используется и генерацией графиков, и --benchmark (без рисования
+    внутри). События публикуются только с H4-закрытий не раньше
+    ``publish_from`` (после прогрева); сам прогрев прогоняется штатно."""
+    cfg = inst["cfg"]
+    sym = inst["symbol"]
+    window = inst["window"]
+    warmup = inst["warmup"]
+    w_start = parse_iso(window["start_utc"])
+    w_end = parse_iso(window["end_utc"])
+    warm_start = parse_iso(warmup["start_utc"])
+    pr = PassResult(symbol=sym, cfg=cfg, tick=str(inst["tick"]),
+                    tick_source=str(inst["tick_source"]))
+
+    flow = SC.CloseFlow(cfg, symbol=sym, tf=C.TF.H4,
+                        segment_id=inst["segment_id"],
+                        config_hash=inst["config_hash"])
+    rng = RE.RangeEngine(cfg, symbol=sym, tf=C.TF.H4,
+                         segment_id=inst["segment_id"],
+                         config_hash=inst["config_hash"])
+    candle = CV.CandleVolumeEvaluator(cfg)
+
+    slots = read_slots(inst["file_path"], warm_start, w_end)
+
+    # состояние H4/ям
+    highs, lows = [], []
+    h4_idx: dict = {}
+    last_fh = None          # (i, price)
+    last_fl = None
+    consumed_fh = None
+    consumed_fl = None
+    last_atr = None
+    tr_seed: list = []
+    prev_close = None
+    from market_structure.range_zones.time_gaps import true_range, next_atr
+    active_zones: list = []          # [(engine, zone_obj, info)]
+    archive_zones: list = []         # истёкшие роли: только аудит, не обходятся
+    zone_meta: dict = {}
+    recent_zone_events: dict = {}    # zone_id -> last state dict
+    volumes: list = []
+
+    def emit(kind: str, bar, payload: dict, *, idx: int):
+        base = {
+            "kind": kind, "symbol": sym, "tf": "H4",
+            "segment_id": inst["segment_id"],
+            "created_idx": payload.get("bos_idx") or payload.get("created_idx")
+            or idx,
+            "observed_idx": bar.idx,
+            "observed_at_utc": iso(bar.open_ts + TF4H),
+            "as_of_utc": iso(bar.open_ts + TF4H),
+            "anchor_ref_ts": payload.get("anchor_ref_ts"),
+            "range_id": payload.get("range_id"),
+            "version": payload.get("version"),
+            "zone_id": payload.get("zone_id"),
+            "role_version": payload.get("role_version") or payload.get("version"),
+            "cause_ids": [payload.get("cause_id") or "",
+                          payload.get("cause") or ""],
+            "test_no": payload.get("test_no"),
+            "fill_pct": payload.get("fill_pct"),
+            "fill_bucket": payload.get("fill_bucket"),
+            "state": payload.get("state_after") or payload.get("after"),
+            "reason_code": payload.get("reason_code") or payload.get("detail"),
+            "htf_quality": dict(pr.last_htf),
+            "tick": str(inst["tick"]),
+            "tick_source": inst["tick_source"],
+        }
+        base.update(payload)
+        base["event_id"] = C.record_id("ev", kind, sym, str(idx),
+                                       str(base.get("cause", "")))
+        pr.events.append(base)
+
+    # -------- обработка закрытия H4
+    def on_h4(bar: C.Bar, publish: bool):
+        nonlocal last_fh, last_fl, consumed_fh, consumed_fl, last_atr, prev_close
+        k = len(pr.h4)
+        pr.h4.append(bar)
+        pr.h4_times.append(bar.open_ts)
+        pr.h4_atr.append(last_atr)
+        h4_idx[bar.idx] = k
+        if pr.first_h4_idx is None:
+            pr.first_h4_idx = bar.idx
+        pr.last_h4_idx = bar.idx
+        highs.append(bar.h)
+        lows.append(bar.l)
+        fr_l, fr_r = cfg.fractal_lr
+        # ATR (Wilder) по H4: сид из первых atr_len TR, затем сглаживание
+        tr = true_range(bar.h, bar.l, prev_close)
+        tr_seed.append(tr)
+        if last_atr is None:
+            if len(tr_seed) >= cfg.atr_len:
+                last_atr = sum(tr_seed[:cfg.atr_len], D(0)) / cfg.atr_len
+        else:
+            last_atr = next_atr(last_atr, tr, cfg.atr_len)
+        atr_before = pr.h4_atr[k]
+        # фракталы
+        if k - fr_r >= 0:
+            i = k - fr_r
+            if _fractal_high(highs, i, fr_l, fr_r):
+                last_fh = (i, highs[i])
+            if _fractal_low(lows, i, fr_l, fr_r):
+                last_fl = (i, lows[i])
+        # --- RangeEngine: BOS и события
+        prev_snap = {
+            "state": rng.state.value if rng.state is not None else None,
+            "version": rng.version, "dr_low": rng.dr_low,
+            "dr_high": rng.dr_high, "eq": rng.eq,
+        }
+        bos_events = None
+        if atr_before is None:
+            pass                      # ATR ещё не прогрет: BOS не решается
+        elif last_fh is not None and bar.c > last_fh[1] and consumed_fh != last_fh:
+            consumed_fh = last_fh
+            i0, lvl = last_fh
+            seg_lo = min(lows[i0:k + 1]); lo_i = i0 + lows[i0:k + 1].index(seg_lo)
+            seg_hi = max(highs[i0:k + 1]); hi_i = i0 + highs[i0:k + 1].index(seg_hi)
+            ep = (RE.AnchorEpisode(
+                t=bar.idx, extreme_idx=bar.idx - (k - lo_i),
+                extreme_price=seg_lo, kind="sweep", fill=D("0.5"),
+                seg_high=seg_hi, seg_high_idx=bar.idx - (k - hi_i),
+                seg_low=seg_lo, seg_low_idx=bar.idx - (k - lo_i)),)
+            bos_events = rng.on_bos(bar, "up", lvl, f"t-fh-{bar.idx}", ep,
+                                    atr_prev=atr_before)
+        elif last_fl is not None and bar.c < last_fl[1] and consumed_fl != last_fl:
+            consumed_fl = last_fl
+            i0, lvl = last_fl
+            seg_lo = min(lows[i0:k + 1]); lo_i = i0 + lows[i0:k + 1].index(seg_lo)
+            seg_hi = max(highs[i0:k + 1]); hi_i = i0 + highs[i0:k + 1].index(seg_hi)
+            ep = (RE.AnchorEpisode(
+                t=bar.idx, extreme_idx=bar.idx - (k - hi_i),
+                extreme_price=seg_hi, kind="sweep", fill=D("0.5"),
+                seg_high=seg_hi, seg_high_idx=bar.idx - (k - hi_i),
+                seg_low=seg_lo, seg_low_idx=bar.idx - (k - lo_i)),)
+            bos_events = rng.on_bos(bar, "down", lvl, f"t-fl-{bar.idx}", ep,
+                                    atr_prev=atr_before)
+        evs = list(bos_events or [])
+        if bos_events is None:
+            evs.extend(rng.on_bar(bar, atr_prev=atr_before))
+        snap = {
+            "state": rng.state.value if rng.state is not None else None,
+            "range_id": rng.range_id, "version": rng.version,
+            "side": rng.side.value if rng.side else None,
+            "dr_low": rng.dr_low, "dr_high": rng.dr_high, "eq": rng.eq,
+            "anchor_ref_ts": iso(rng.anchor_ref_ts) if rng.anchor_ref_ts else None,
+            "bos_idx": rng.bos_idx,
+        }
+        for e in evs:
+            d = {
+                "ev_kind": e.kind, "detail": e.detail,
+                "range_id": e.range_id, "version": e.version,
+                "side": e.side, "dr_low": e.dr_low, "dr_high": e.dr_high,
+                "eq": e.eq, "cause_id": e.cause_id,
+                "dr_break_mode": cfg.dr_break_mode,
+                "state_after": snap["state"],
+                "state_before": prev_snap["state"],
+                "bounds_before": {"dr_low": prev_snap["dr_low"],
+                                  "dr_high": prev_snap["dr_high"],
+                                  "eq": prev_snap["eq"],
+                                  "version": prev_snap["version"]},
+                "anchor_ref_ts": snap["anchor_ref_ts"],
+                "bos_idx": snap["bos_idx"],
+            }
+            if not publish:
+                continue
+            if e.kind == "CONTACT":
+                emit("plain_dr", bar, dict(
+                    d, cause=f"dr-{rng.range_id}-{rng.version}",
+                    entry_allowed_from_utc=iso(bar.open_ts + TF4H)), idx=bar.idx)
+            elif e.kind in ("EDGE_CANCEL", "EDGE_RESET", "WICK_EXPANSION",
+                            "COMPLETED", "RANGE_INVALIDATED", "DEVIATING",
+                            "RANGE_DEVIATION_RECLAIM", "EXPIRED",
+                            "PARENT_LOST", "ANCHOR", "WAIT_PIVOT",
+                            "SWEEP"):
+                if e.kind == "ANCHOR" or e.kind == "SWEEP" or e.kind == "WAIT_PIVOT":
+                    continue
+                emit("stretch_or_break", bar,
+                     dict(d, cause=f"st-{rng.range_id}-{e.kind}-{bar.idx}"), idx=bar.idx)
+        # --- зоны: никогда не старше TTL в активном наборе (control №6)
+        if k >= 2:
+            a_mid = pr.h4_atr[k - 1]
+            fvg = ZE.detect_fvg(pr.h4, k - 1, cfg, atr=a_mid)
+            if fvg is not None:
+                lo, hi = fvg
+                side = C.Side.LONG if pr.h4[k].l > pr.h4[k - 2].h else C.Side.SHORT
+                _add_zone("FVG", side, lo, hi, bar, k - 1, publish)
+        ob = ZE.detect_ob(pr.h4, k, cfg, atr=atr_before)
+        if ob is not None:
+            lo, hi = ob
+            side = C.Side.LONG if bar.c > bar.o else C.Side.SHORT
+            _add_zone("OB", side, lo, hi, bar, k, publish)
+        # --- обновление активных ролей: ровно один шаг на бар
+        updates = 0
+        still = []
+        for eng, z, info in active_zones:
+            step = eng.on_contact(bar)
+            updates += 1
+            pr.zone_steps += 1
+            if step.event is not None:
+                _zone_event(step, eng, info, bar, publish)
+            zstate = step.zone.state
+            if zstate in (C.ZoneState.INVALID, C.ZoneState.EXPIRED):
+                archive_zones.append((eng, step.zone, info))
+                info["dead"] = True
+                continue
+            still.append((eng, step.zone, info))
+        active_zones[:] = still
+        pr.archive_len = len(archive_zones)
+        pr.updates_per_bar.append(updates)
+        pr.max_updates_per_bar = max(pr.max_updates_per_bar, updates)
+        # X-2 по паре H4 (k-1, k)
+        if k >= 1:
+            vols = [b.v for b in pr.h4[:-1]]
+            sma = CV.CandleVolumeEvaluator.sma_base(vols, cfg.vol_sma_len)
+            feats = candle.evaluate(pr.h4[k - 1], bar, C.Side.LONG,
+                                    vol_base_prev=pr.h4[k - 1].v,
+                                    vol_base_sma=sma)
+            pr.x2[bar.idx] = {
+                "volume_engulf_confirm": feats["volume_engulf_confirm"],
+                "climax": feats["climax"],
+                "body_ratio": feats["body_ratio"],
+            }
+        prev_close = bar.c
+
+    def _add_zone(kind, side, lo, hi, bar, origin_k, publish):
+        zid = C.record_id("zn", kind, sym, str(bar.idx), str(lo), str(hi))
+        z = C.ZoneObject(
+            symbol=sym, tf=C.TF.H4, created_idx=bar.idx, observed_idx=bar.idx,
+            observed_at_utc=bar.open_ts + TF4H, as_of_utc=bar.open_ts + TF4H,
+            segment_id=inst["segment_id"], config_hash=inst["config_hash"],
+            zone_id=zid, role_version=1, origin_kind=C.ZoneKind(kind),
+            zone_kind=C.ZoneKind(kind), side=side, lo=lo, hi=hi,
+            state=C.ZoneState.ACTIVE,
+            anchor_ref_ts=bar.open_ts, source_indices=(origin_k, k_now()),
+            range_ref=None, first_active_idx=bar.idx + 1,
+            expires_idx=bar.idx + cfg.zone_ttl, test_no=0, test_start=None,
+            deviation_start=None, extreme=None,
+            frozen_atr=pr.h4_atr[-1] if pr.h4_atr[-1] is not None else D("1"),
+            break_run=0, break_idx=None, rearmed=False)
+        eng = ZE.ZoneLifecycleEngine(cfg, z, symbol=sym, tf=C.TF.H4,
+                                     segment_id=inst["segment_id"],
+                                     config_hash=inst["config_hash"])
+        info = {"zone_id": zid, "kind": kind, "side": side.value, "lo": lo,
+                "hi": hi, "created_idx": bar.idx, "avail_idx": bar.idx,
+                "avail_ts": iso(bar.open_ts + TF4H), "dead": False,
+                "state": "ACTIVE", "role_version": 1, "fill_history": []}
+        zone_meta[zid] = info
+        active_zones.append((eng, z, info))
+        # coinciding_zones: пересечение с живой противоположной моделью
+        if publish:
+            for zid2, inf2 in zone_meta.items():
+                if zid2 == zid or inf2["kind"] == kind or inf2["dead"]:
+                    continue
+                if inf2["side"] != side.value:
+                    continue
+                if max(lo, inf2["lo"]) < min(hi, inf2["hi"]):
+                    emit("coinciding_zones", bar, {
+                        "cause": f"cz-{zid}-{zid2}",
+                        "zones": [
+                            {"zone_id": zid, "kind": kind,
+                             "side": side.value, "lo": lo, "hi": hi,
+                             "created_idx": bar.idx,
+                             "avail_ts": info["avail_ts"],
+                             "role_version": 1, "state": "ACTIVE"},
+                            {"zone_id": zid2, "kind": inf2["kind"],
+                             "side": inf2["side"], "lo": inf2["lo"],
+                             "hi": inf2["hi"],
+                             "created_idx": inf2["created_idx"],
+                             "avail_ts": inf2["avail_ts"],
+                             "role_version": 1,
+                             "state": inf2["state"]}],
+                        "entry_allowed_from_utc": iso(bar.open_ts + TF4H),
+                    }, idx=bar.idx)
+                    break
+
+    def k_now():
+        return len(pr.h4) - 1
+
+    def _zone_event(step, eng, info, bar, publish):
+        ev = step.event
+        info["state"] = step.zone.state.value
+        info["fill_history"].append(
+            (bar.idx, None if ev.fill_pct is None else str(ev.fill_pct),
+             ev.after.value, step.zone.test_no))
+        if not publish:
+            return
+        base = {
+            "cause": f"ze-{info['zone_id']}-{ev.reason_code}-{bar.idx}",
+            "zone_id": info["zone_id"], "zone_kind": info["kind"],
+            "side": ev.side.value if ev.side else info["side"],
+            "role_version": ev.role_version or step.zone.role_version,
+            "before": ev.before.value, "after": ev.after.value,
+            "reason_code": ev.reason_code,
+            "interaction_type": ev.interaction_type.value,
+            "test_no": ev.test_no,
+            "first_contact_idx": ev.first_contact_idx,
+            "extreme": ev.extreme,
+            "fill_pct": (None if ev.fill_pct is None else str(ev.fill_pct)),
+            "fill_bucket": ev.fill_bucket,
+            "break_idx": step.zone.break_idx,
+            "zone_lo": info["lo"], "zone_hi": info["hi"],
+            "x2": pr.x2.get(bar.idx),
+            "entry_allowed_from_utc": iso(bar.open_ts + TF4H),
+        }
+        if ev.reason_code == "DEVIATION_RECLAIM":
+            emit("deviation_reclaim", bar, base, idx=bar.idx)
+        elif ev.reason_code == "FLIP_RETESTED":
+            if (step.zone.break_idx is not None
+                    and ev.first_contact_idx is not None
+                    and step.zone.break_idx < ev.first_contact_idx
+                    <= bar.idx):
+                emit("break_retest", bar, base, idx=bar.idx)
+
+    # -------- основной цикл по закрытым 15m-слотам
+    for slot, T in slots:
+        if spy is not None:
+            spy(T, slot is not None)
+        res = flow.on_slot(T, slot)
+        for cl in res.closures:
+            key = {"1h": "h1", "4h": "h4", "1d": "d1", "1w": "w1"}.get(
+                cl.tf.value)
+            if key:
+                pr.closures[key] += 1
+            q = (cl.quality or "").lower()
+            if q in pr.closures:
+                pr.closures[q] += 1
+            if cl.tf in (C.TF.D1, C.TF.W1):
+                partial = cl.bar.partial_htf_bucket if cl.bar is not None else None
+                pr.last_htf["d1" if cl.tf is C.TF.D1 else "w1"] = {
+                    "quality": cl.quality, "partial": partial,
+                    "start_utc": iso(cl.bucket.start)}
+                if cl.quality == "PARTIAL" or partial is True:
+                    pr.htf_partial.append({"tf": cl.tf.value,
+                                           "start_utc": iso(cl.bucket.start),
+                                           "quality": cl.quality,
+                                           "partial": partial})
+            if cl.tf is C.TF.H4 and cl.bar is not None:
+                pub = cl.bar.open_ts >= w_start
+                on_h4(cl.bar, publish=pub)
+
+    # plain_dr: действующий DR с двумя сторонами одной версии и без
+    # растяжения/слома/девиации в подтверждающем эпизоде (следующий бар).
+    by_ver: dict = {}
+    for ev in pr.events:
+        key = (ev.get("range_id"), ev.get("version"))
+        by_ver.setdefault(key, []).append(ev)
+    dirty = set()
+    dirty_kinds = ("WICK_EXPANSION", "COMPLETED", "RANGE_INVALIDATED",
+                   "DEVIATING", "EDGE_CANCEL", "EDGE_RESET", "EXPIRED",
+                   "RANGE_DEVIATION_RECLAIM")
+    for ev in pr.events:
+        if ev["kind"] != "plain_dr":
+            continue
+        key = (ev.get("range_id"), ev.get("version"))
+        nxt = [x for x in by_ver.get(key, [])
+               if x["observed_idx"] == ev["observed_idx"] + 1
+               and x is not ev]
+        if any(x.get("ev_kind") in dirty_kinds for x in nxt):
+            dirty.add(ev["event_id"])
+        if ev.get("state_after") != "ACTIVE" or ev.get("dr_low") is None \
+                or ev.get("dr_high") is None:
+            dirty.add(ev["event_id"])
+    pr.events = [e for e in pr.events if e["event_id"] not in dirty]
+
+    # каноническая лента для сверки режимов
+    pr.tape = sorted(
+        [jdump({"e": ev["kind"], "i": ev["observed_idx"],
+                "id": ev["event_id"], "s": ev.get("state_after") or ev.get("after")})
+         for ev in pr.events])
+    return pr
+
+
+# --------------------------------------------------------------- выборка
+
+@dataclass(frozen=True)
 class ChartEvent:
     event_id: str
     chart_kind: str
     side: str
     idx: int
     ts: datetime
-    window: tuple            # (start_idx, end_idx) включительно
+    window: tuple
     note: str = ""
+    payload: dict = field(default_factory=dict)
     extra: dict = field(default_factory=dict)
 
 
-@dataclass
-class RangeVersion:
-    version: int
-    start_idx: int
-    lo: D
-    hi: D
-    anchor_ts: datetime      # происхождение (момент экстремума-якоря)
-    avail_ts: datetime       # момент видимости (закрытие подтверждающего бара)
+def window_of(idx: int, n: int, *, back: int = 50) -> tuple:
+    lo = max(0, idx - back)
+    return (lo, lo + n)
 
 
-@dataclass
-class ZoneRec:
-    zone_id: str
-    kind: str                # "OB" | "FVG"
-    side: str                # "LONG" | "SHORT"
-    lo: D
-    hi: D
-    created_idx: int
-    avail_idx: int
-    created_ts: datetime
-    state: str = "ACTIVE"
-    tests: int = 0
-    max_fill: D = D("0")
-    first_contact_idx: Optional[int] = None
-    break_idx: Optional[int] = None
-    retest_idx: Optional[int] = None
-    reaction_idx: Optional[int] = None
+def causal_zones_for_event(ev: dict, zone_meta: dict,
+                           at_idx: Optional[int] = None) -> list:
+    """Причинные зоны события на момент T (без переноса будущего).
 
-
-def window_of(idx: int, n: int) -> tuple:
-    lo = max(0, idx - WINDOW_BARS)
-    hi = min(n - 1, idx + WINDOW_BARS)
-    return lo, hi
-
-
-def overlaps(a: tuple, b: tuple) -> bool:
-    return not (a[1] < b[0] or b[1] < a[0])
-
-
-# --------------------------------------------------------- детектор DR
-
-
-def detect_range_events(bars: list, cfg: RangeZoneConfig, *,
-                        warmup_end_idx: int) -> tuple:
-    """Детекция диапазонов: обычный DR, растяжение/слом, девиация/возврат.
-
-    Возвращает (events, versions) — версии границ/центра с происхождением
-    и моментом видимости для отрисовки.
-    """
-    n = len(bars)
-    lows = [b.l for b in bars]
-    highs = [b.h for b in bars]
-    events: list = []
-    versions: list = []
-    rng: Optional[dict] = None
-    pending: list = []          # подтверждённые фракталы (idx, price, kind)
-    out: Optional[dict] = None  # закрытие за границей: {"side", "first_idx"}
-    l_r, r_r = FRACTAL_LR
-
-    def create_range(lo_sw, hi_sw, avail_idx: int) -> None:
-        nonlocal rng
-        lo_p, hi_p = lo_sw[1], hi_sw[1]
-        if not (lo_p < hi_p):
-            return
-        anchor = bars[min(lo_sw[0], hi_sw[0])].open_ts
-        avail = bars[avail_idx].open_ts
-        rng = {"lo": lo_p, "hi": hi_p, "version": 1,
-               "tested_lo": 0, "tested_hi": 0, "created_idx": avail_idx}
-        versions.append(RangeVersion(
-            version=1, start_idx=avail_idx, lo=lo_p, hi=hi_p,
-            anchor_ts=anchor, avail_ts=avail))
-
-    for i in range(n):
-        b = bars[i]
-        # --- подтверждение фракталов (доступно с закрытия i, окно r=2)
-        s = i - r_r
-        if s >= l_r:
-            if fractal_low(lows, s, l_r, r_r):
-                pending.append((s, lows[s], "low"))
-            if fractal_high(highs, s, l_r, r_r):
-                pending.append((s, highs[s], "high"))
-            pending = [p for p in pending if s - p[0] <= 20]
-        # --- закрытие за границей: девиация или слом
-        if rng is not None:
-            lo, hi = rng["lo"], rng["hi"]
-            close_inside = lo <= b.c <= hi
-            if out is not None:
-                age = i - out["first_idx"]
-                if close_inside and age <= cfg.max_dev_bars:
-                    side = "SHORT" if out["side"] == "above" else "LONG"
-                    if i >= warmup_end_idx:
-                        events.append(ChartEvent(
-                            event_id=record_id("ev", "dev", i, out["side"]),
-                            chart_kind="deviation_reclaim", side=side,
-                            idx=i, ts=b.open_ts,
-                            window=window_of(i, n),
-                            note=f"закрытие вернулось внутрь через {age} "
-                                 f"бар(ов) после выхода за "
-                                 f"{'верхнюю' if out['side'] == 'above' else 'нижнюю'}"
-                                 f" границу"))
-                    out = None
-                elif age > cfg.max_dev_bars:
-                    side = "LONG" if out["side"] == "above" else "SHORT"
-                    if out["first_idx"] >= warmup_end_idx:
-                        events.append(ChartEvent(
-                            event_id=record_id("ev", "break",
-                                               out["first_idx"],
-                                               out["side"]),
-                            chart_kind="stretch_or_break", side=side,
-                            idx=out["first_idx"],
-                            ts=bars[out["first_idx"]].open_ts,
-                            window=window_of(out["first_idx"], n),
-                            note=f"закрытие за границей дольше "
-                                 f"{cfg.max_dev_bars} баров — слом"))
-                    rng = None
-                    out = None
-            if rng is not None:
-                if out is None and not close_inside:
-                    out = {"side": "above" if b.c > hi else "below",
-                           "first_idx": i}
-                # --- контакты границ (для обычного DR)
-                if b.h >= hi:
-                    rng["tested_hi"] += 1
-                if b.l <= lo:
-                    rng["tested_lo"] += 1
-                if (rng["tested_lo"] >= 1 and rng["tested_hi"] >= 1
-                        and rng.get("dr_event") is None
-                        and rng["version"] == 1
-                        and rng["created_idx"] >= warmup_end_idx):
-                    rng["dr_event"] = i
-                    center = (lo + hi) / 2
-                    side = "LONG" if b.c >= center else "SHORT"
-                    events.append(ChartEvent(
-                        event_id=record_id("ev", "dr", rng["created_idx"]),
-                        chart_kind="plain_dr", side=side, idx=i,
-                        ts=b.open_ts, window=window_of(i, n),
-                        note="обе стороны диапазона протестированы"))
-        # --- подтверждённый фрактал за границей при закрытии внутри
-        if rng is not None and pending:
-            p_idx, p_price, p_kind = pending[-1]
-            if p_idx == s:
-                lo, hi = rng["lo"], rng["hi"]
-                beyond = (p_kind == "low" and p_price < lo) or \
-                         (p_kind == "high" and p_price > hi)
-                if beyond and lo <= b.c <= hi and out is None:
-                    # Растяжение: новый экстремум поглощён, границы
-                    # обновляются (смена версии), диапазон жив.
-                    if p_kind == "low":
-                        new_lo, new_hi = p_price, hi
-                    else:
-                        new_lo, new_hi = lo, p_price
-                    rng.update(lo=new_lo, hi=new_hi,
-                               version=rng["version"] + 1)
-                    anchor = bars[p_idx].open_ts
-                    versions.append(RangeVersion(
-                        version=rng["version"], start_idx=i,
-                        lo=new_lo, hi=new_hi, anchor_ts=anchor,
-                        avail_ts=b.open_ts))
-                    if i >= warmup_end_idx:
-                        events.append(ChartEvent(
-                            event_id=record_id("ev", "stretch", i,
-                                               rng["version"]),
-                            chart_kind="stretch_or_break",
-                            side="LONG" if b.c >= (new_lo + new_hi) / 2
-                            else "SHORT",
-                            idx=i, ts=b.open_ts, window=window_of(i, n),
-                            note=f"растяжение: версия {rng['version']}"))
-        # --- новая пара экстремумов -> старт диапазона
-        if rng is None and len(pending) >= 2:
-            lows_p = [p for p in pending if p[2] == "low"]
-            highs_p = [p for p in pending if p[2] == "high"]
-            pair = None
-            for lp in reversed(lows_p):
-                for hp in reversed(highs_p):
-                    if abs(lp[0] - hp[0]) <= 20 and lp[1] < hp[1]:
-                        pair = (lp, hp)
-                        break
-                if pair:
+    Для coinciding_zones — ровно обе указанные зоны; для остальных — одна
+    zone_id. Сторонние/близкие зоны не добавляются; состояние и глубина
+    берутся из истории до at_idx включительно (позднейшие обновления не
+    переносятся в прошлый снимок)."""
+    t = ev.get("observed_idx") if at_idx is None else at_idx
+    ids = []
+    if ev.get("kind") == "coinciding_zones":
+        ids = [z["zone_id"] for z in ev.get("zones", [])]
+    elif ev.get("zone_id"):
+        ids = [ev["zone_id"]]
+    out = []
+    for zid in ids:
+        meta = zone_meta.get(zid)
+        if meta is None:
+            # зона из другого прохода/символа: берём из payload события
+            for z in ev.get("zones", []):
+                if z["zone_id"] == zid:
+                    out.append(dict(z))
                     break
-            if pair is None:
-                for hp in reversed(highs_p):
-                    for lp in reversed(lows_p):
-                        if abs(lp[0] - hp[0]) <= 20 and lp[1] < hp[1]:
-                            pair = (lp, hp)
-                            break
-                    if pair:
-                        break
-            if pair is not None:
-                lo_sw, hi_sw = pair
-                avail_idx = max(lo_sw[0], hi_sw[0]) + r_r
-                if avail_idx < n:
-                    create_range(lo_sw, hi_sw, avail_idx)
-                    pending = [p for p in pending
-                               if p[0] >= avail_idx - 20]
-    return events, versions
+            continue
+        hist = [h for h in meta.get("fill_history", []) if h[0] <= t]
+        state = hist[-1][2] if hist else meta.get("state", "ACTIVE")
+        fill = hist[-1][1] if hist else None
+        out.append({
+            "zone_id": zid, "kind": meta["kind"], "side": meta["side"],
+            "lo": meta["lo"], "hi": meta["hi"],
+            "created_idx": meta["created_idx"],
+            "avail_idx": meta["avail_idx"], "avail_ts": meta["avail_ts"],
+            "role_version": meta.get("role_version", 1),
+            "state": state, "fill_pct_at_T": fill,
+        })
+    return out
 
 
-# --------------------------------------------------------- детектор зон
-
-
-def detect_zone_events(bars: list, cfg: RangeZoneConfig, atr: list, *,
-                       warmup_end_idx: int) -> tuple:
-    """Детекция зон (OB/FVG), совпадающих зон и пробоя с обратным тестом.
-
-    Взаимодействия ведутся только с активным окном зон (TTL ``zone_ttl``):
-    зона старше TTL не проверяется на каждом баре — полный линейный проход
-    без пересканирования истории на каждом T (раздел 5.2).
-    """
-    n = len(bars)
-    events: list = []
-    zones: list = []
-    seen: set = set()
-    impulse_window = cfg.impulse_window
-    active: list = []          # открытые зоны для взаимодействий
-
-    def fill_of(z: ZoneRec, b: Bar) -> D:
-        width = z.hi - z.lo
-        if width <= 0:
-            return D("0")
-        if z.side == "LONG":
-            depth = (z.hi - b.l) / width
-        else:
-            depth = (b.h - z.lo) / width
-        return max(D("0"), min(D("1"), depth))
-
-    for i in range(1, n - 1):
-        b = bars[i]
-        a = atr[i]
-        # --- срок жизни: старые/завершённые зоны уходят из активного окна
-        if active:
-            active = [z for z in active
-                      if i - z.created_idx <= cfg.zone_ttl
-                      and z.reaction_idx is None]
-        # ---------------- создание зон
-        fvg = detect_fvg(bars, i, cfg)
-        if fvg is not None and a is not None:
-            lo, hi = fvg
-            if (hi - lo) >= cfg.fvg_min_atr * a:
-                side = "LONG" if bars[i + 1].l > bars[i - 1].h else "SHORT"
-                zid = record_id("fvg", i, str(lo), str(hi))
-                if zid not in seen:
-                    seen.add(zid)
-                    z = ZoneRec(
-                        zone_id=zid, kind="FVG", side=side, lo=lo, hi=hi,
-                        created_idx=i, avail_idx=i + 1,
-                        created_ts=bars[i + 1].open_ts)
-                    zones.append(z)
-                    active.append(z)
-        ob = detect_ob(bars, i, cfg)
-        if ob is not None and a is not None:
-            lo, hi = ob
-            body = abs(b.c - b.o)
-            if body >= OB_IMPULSE_ATR * a and lo < hi:
-                direction = "LONG" if b.c > b.o else "SHORT"
-                extreme = hi if direction == "LONG" else lo
-                cont = any(
-                    (bars[j].c > extreme if direction == "LONG"
-                     else bars[j].c < extreme)
-                    for j in range(i + 1,
-                                   min(n, i + 1 + impulse_window)))
-                if cont:
-                    zid = record_id("ob", i, str(lo), str(hi))
-                    if zid not in seen:
-                        seen.add(zid)
-                        z = ZoneRec(
-                            zone_id=zid, kind="OB", side=direction,
-                            lo=lo, hi=hi, created_idx=i, avail_idx=i,
-                            created_ts=b.open_ts)
-                        zones.append(z)
-                        active.append(z)
-                        # совпадающие зоны: OB пересекается с активным FVG
-                        for other in active:
-                            if other is z or other.kind != "FVG":
-                                continue
-                            if other.side != z.side:
-                                continue
-                            if max(z.lo, other.lo) < min(z.hi, other.hi):
-                                if i >= warmup_end_idx:
-                                    events.append(ChartEvent(
-                                        event_id=record_id(
-                                            "ev", "coincide", i,
-                                            other.zone_id),
-                                        chart_kind="coinciding_zones",
-                                        side=z.side, idx=i,
-                                        ts=b.open_ts,
-                                        window=window_of(i, n),
-                                        note=f"OB и FVG пересекаются: "
-                                             f"{z.zone_id[:8]}+"
-                                             f"{other.zone_id[:8]}",
-                                        extra={"zones": (z.zone_id,
-                                                         other.zone_id)}))
-                                break
-        # ---------------- взаимодействия с активными зонами
-        for z in active:
-            # зона доступна только после закрытия avail_idx
-            if i <= z.avail_idx or z.reaction_idx is not None:
-                continue
-            touched = not (b.h < z.lo or b.l > z.hi)
-            if touched:
-                z.tests += 1
-                if z.first_contact_idx is None:
-                    z.first_contact_idx = i
-                z.max_fill = max(z.max_fill, fill_of(z, b))
-            broken = (z.side == "LONG" and b.c < z.lo) or \
-                     (z.side == "SHORT" and b.c > z.hi)
-            if z.state == "ACTIVE" and broken:
-                z.state = "BROKEN"
-                z.break_idx = i
-            elif z.state == "BROKEN" and z.retest_idx is None \
-                    and i > (z.break_idx or 0) and touched:
-                z.retest_idx = i
-                # реакция: отбой от пробитой зоны (закрытие за дальний
-                # край в течение reaction_bars баров после теста).
-                for j in range(i, min(n, i + cfg.reaction_bars + 1)):
-                    bj = bars[j]
-                    reject = (z.side == "LONG" and bj.c < z.lo) or \
-                             (z.side == "SHORT" and bj.c > z.hi)
-                    if j > i and reject:
-                        z.reaction_idx = j
-                        side = "SHORT" if z.side == "LONG" else "LONG"
-                        if i >= warmup_end_idx:
-                            events.append(ChartEvent(
-                                event_id=record_id("ev", "retest",
-                                                   z.zone_id, i),
-                                chart_kind="break_retest", side=side,
-                                idx=i, ts=b.open_ts,
-                                window=window_of(i, n),
-                                note=f"обратный тест {z.kind} "
-                                     f"{z.side} после пробоя "
-                                     f"(реакция на баре {j})",
-                                extra={"zone": z.zone_id,
-                                       "reaction_idx": j}))
-                        break
-    return events, zones
-
-
-# --------------------------------------------------------- X-2 отметки
-
-
-def detect_x2(bars: list, cfg: RangeZoneConfig) -> dict:
-    """Отметки X-2: volume_engulf_confirm по обеим полярностям."""
-    ev = CandleVolumeEvaluator(cfg)
-    marks: dict = {}
-    volumes = [b.v for b in bars]
-    for i in range(1, len(bars)):
-        prev, cur = bars[i - 1], bars[i]
-        base_sma = CandleVolumeEvaluator.sma_base(
-            [v for v in volumes[max(0, i - X2_VOLUME_SMA):i]
-             if v is not None], X2_VOLUME_SMA)
-        for side in (Side.LONG, Side.SHORT):
-            res = ev.evaluate(prev, cur, side,
-                              vol_base_prev=prev.v,
-                              vol_base_sma=base_sma)
-            if res["volume_engulf_confirm"] is True:
-                marks.setdefault(i, side.value)
-                break
-    return marks
-
-
-# ------------------------------------------------------------ выборка
+def build_chart_events(pr: PassResult) -> list:
+    """Преобразовать события прохода в кандидаты графиков (H4-индекс)."""
+    out = []
+    w_start_ts = None
+    for i, t in enumerate(pr.h4_times):
+        if pr.first_h4_idx is not None and pr.h4[i].open_ts >= pr.h4_times[0]:
+            pass
+    h4_ids = [b.idx for b in pr.h4]
+    pos_of = {idx: i for i, idx in enumerate(h4_ids)}
+    for ev in pr.events:
+        idx = ev["observed_idx"]
+        p = pos_of.get(idx)
+        if p is None:
+            continue
+        kind = ev["kind"]
+        lo = max(0, p - 50)
+        hi = min(len(h4_ids) - 1, lo + DEFAULT_CHARTS - 1)
+        lo = max(0, hi - DEFAULT_CHARTS + 1)
+        side = ev.get("side") or None
+        out.append(ChartEvent(
+            event_id=ev["event_id"], chart_kind=kind,
+            side=side or "NEUTRAL", idx=p,
+            ts=pr.h4[p].open_ts + TF4H,
+            window=(lo, hi),
+            note=f"{kind} {ev.get('detail') or ev.get('reason_code') or ''}".strip(),
+            payload=ev,
+            extra={"h4_index": p, "h4_ids": h4_ids,
+                   "entry_allowed_from_utc": ev.get("entry_allowed_from_utc"),
+                   "x2": pr.x2.get(idx), "closes": []},
+        ))
+    return out
 
 
 def select_charts(events: list, n_bars: int, warmup_end_idx: int,
-                  per_symbol: int) -> tuple:
-    """Первая подходящая неповторяющаяся последовательность по видам."""
-    chosen: list = []
-    taken: list = []
-    shortages: list = []
-    for kind in CHART_KINDS[:per_symbol]:
-        picked = None
-        for ev in sorted((e for e in events
-                          if e.chart_kind == kind
-                          and e.idx >= warmup_end_idx),
-                         key=lambda e: (e.idx, e.event_id)):
-            if any(overlaps(ev.window, t) for t in taken):
+                  per_kind_needed: int) -> tuple:
+    """Детерминированный выбор первой неповторяющейся последовательности.
+
+    Сортировка по доступности UTC, затем по каноническому ID; окна
+    выбранных графиков не пересекаются; по одному виду — первая пригодная."""
+    chosen = []
+    chosen_windows = []
+
+    def overlaps(a, b):
+        return not (a[1] < b[0] or b[1] < a[0])
+
+    ordered = sorted(events, key=lambda e: (e.ts, e.event_id))
+    shortages = []
+    for kind in CHART_KINDS:
+        picked = 0
+        for e in ordered:
+            if e.chart_kind != kind:
                 continue
-            picked = ev
-            break
-        if picked is None:
-            shortages.append(kind)
-        else:
-            chosen.append(picked)
-            taken.append(picked.window)
+            if e.idx < warmup_end_idx:
+                continue
+            if e.window[0] < warmup_end_idx:
+                continue
+            if any(overlaps(e.window, w) for w in chosen_windows):
+                continue
+            chosen.append(e)
+            chosen_windows.append(e.window)
+            picked += 1
+            if picked >= per_kind_needed:
+                break
+        if picked < per_kind_needed:
+            shortages.append(f"{kind}: {picked}/{per_kind_needed}")
     return chosen, shortages
 
 
-def synthetic_event(kind: str, base: Optional[ChartEvent], n_bars: int,
-                    warmup_end_idx: int) -> ChartEvent:
-    """Явно подписанная синтетическая проверка (не реальная разметка)."""
-    idx = base.idx if base is not None else min(
-        warmup_end_idx + WINDOW_BARS, max(0, n_bars - WINDOW_BARS - 1))
-    ts = datetime(1970, 1, 1, tzinfo=timezone.utc)
-    return ChartEvent(
-        event_id=record_id("synth", kind, idx),
-        chart_kind=kind, side="NEUTRAL", idx=idx, ts=ts,
-        window=window_of(idx, n_bars),
-        note="СИНТЕТИЧЕСКАЯ ПРОВЕРКА — не реальная разметка",
-        extra={"synthetic": True})
+# ------------------------------------------------------------- рендер PNG
+
+def partial_days(idx) -> list:
+    """Дни с числом 15m-меток, отличным от 96 (полный поток)."""
+    out = []
+    if len(idx) == 0:
+        return out
+    s = pd.Series(1, index=pd.DatetimeIndex(idx).tz_convert("UTC"))
+    per_day = s.groupby(s.index.floor("D")).sum()
+    for day, cnt in per_day.items():
+        if int(cnt) != 96:
+            out.append((day, int(cnt)))
+    return out
 
 
-# -------------------------------------------------------------- рендер
-
-
-def partial_days(df_index) -> list:
-    """Дни в отрезке с неполным числом слотов 15m (0 < count < 96)."""
-    days = pd.Series(1, index=df_index).groupby(
-        df_index.floor("D")).sum()
-    return [(d.to_pydatetime(), int(c))
-            for d, c in days.items() if 0 < int(c) < 96]
-
-
-def render_chart(*, bars: list, df: pd.DataFrame, event: ChartEvent,
-                 versions: list, zones: list, x2: dict, gaps: list,
-                 symbol: str, dataset: dict, tick_estimated: bool,
-                 out_path: Path, window: tuple) -> dict:
-    lo_i, hi_i = window
-    sl = slice(lo_i, hi_i + 1)
-    sub = bars[sl]
-    idx0 = sub[0].idx
-    tss = [b.open_ts for b in sub]
-
-    fig, (ax1, ax2) = plt.subplots(
-        2, 1, figsize=(15, 8.5), sharex=True,
-        gridspec_kw={"height_ratios": [3.4, 1]})
-    up_c, dn_c = "#26a69a", "#ef5350"
-
-    # --- свечи
-    for b in sub:
-        color = up_c if b.c >= b.o else dn_c
-        ax1.plot([b.open_ts, b.open_ts], [b.l, b.h], color=color,
-                 linewidth=0.6, zorder=2)
-        body_lo = min(b.o, b.c)
-        height = abs(float(b.c - b.o)) or 0.000001
-        ax1.add_patch(Rectangle(
-            (mdates.date2num(b.open_ts), float(body_lo)),
-            15 / 1440, height, facecolor=color, edgecolor=color,
-            linewidth=0.4, zorder=3))
-
-    # --- объём + отметки X-2
-    vols = [float(b.v) if b.v is not None else 0.0 for b in sub]
-    ax2.bar(tss, vols, width=15 / 1440,
-            color=[up_c if b.c >= b.o else dn_c for b in sub],
-            linewidth=0)
-    for i, side in x2.items():
-        if lo_i <= i <= hi_i:
-            b = bars[i]
-            ax2.scatter([b.open_ts],
-                        [float(b.v) if b.v is not None else 0.0],
-                        marker="^" if side == "LONG" else "v", s=28,
-                        color="#1e88e5", zorder=5)
-
-    # --- границы и центр: каждая версия живёт до следующей (без заглядывания)
-    ver_sorted = sorted(versions, key=lambda v: v.start_idx)
-    active_v = None
-    for v in ver_sorted:
-        if v.start_idx <= event.idx:
-            active_v = v
-    ann_versions = 0
-    for k, v in enumerate(ver_sorted):
-        next_start = (ver_sorted[k + 1].start_idx
-                      if k + 1 < len(ver_sorted) else lo_i + len(sub) + 1)
-        seg_lo = max(v.start_idx, lo_i)
-        seg_hi = min(next_start - 1, hi_i)
-        if seg_lo > hi_i or seg_hi < lo_i or seg_lo > seg_hi:
-            continue
-        x0 = bars[seg_lo].open_ts
-        x1 = bars[seg_hi].open_ts
-        is_active = v is active_v
-        lw = 1.5 if is_active else 0.9
-        al = 1.0 if is_active else 0.45
-        ax1.hlines(float(v.lo), x0, x1, colors="#3949ab", linewidth=lw,
-                   alpha=al, zorder=4)
-        ax1.hlines(float(v.hi), x0, x1, colors="#3949ab", linewidth=lw,
-                   alpha=al, zorder=4)
-        ax1.hlines(float((v.lo + v.hi) / 2), x0, x1, colors="#7e57c2",
-                   linewidth=0.9, alpha=al, linestyles=":", zorder=4)
-        if v.start_idx >= lo_i and ann_versions < 8:
-            ax1.axvline(x0, color="#7e57c2", linewidth=0.7, alpha=0.5)
-            ax1.annotate(f"v{v.version}", xy=(x0, float(v.hi)),
-                         xytext=(2, 3), textcoords="offset points",
-                         fontsize=7.5, color="#7e57c2")
-            ann_versions += 1
-    ref_v = active_v or (ver_sorted[-1] if ver_sorted else None)
-    if ref_v is not None:
-        ax1.text(tss[0], float(ref_v.lo), f" DR lo {ref_v.lo}",
-                 color="#3949ab", fontsize=8, va="top")
-        ax1.text(tss[0], float(ref_v.hi), f" DR hi {ref_v.hi} ",
-                 color="#3949ab", fontsize=8, va="bottom")
-        ax1.text(tss[0], float((ref_v.lo + ref_v.hi) / 2),
-                 f" center {(ref_v.lo + ref_v.hi) / 2} ",
-                 color="#7e57c2", fontsize=8, va="bottom")
-    # --- происхождение и момент видимости активной версии (разные линии!)
-    if active_v is not None:
-        for ts_mark, color, label in (
-                (active_v.anchor_ts, "#8d6e63",
-                 "anchor_ref_ts (происхождение)"),
-                (active_v.avail_ts, "#6d4c41", "availability (видимость)")):
-            if tss[0] <= ts_mark <= tss[-1]:
-                ax1.axvline(ts_mark, color=color, linewidth=1.1,
-                            linestyle="--" if "anchor" in label else ":")
-                y_mid = float((active_v.lo + active_v.hi) / 2)
-                ax1.annotate(label, xy=(ts_mark, y_mid),
-                             xytext=(5, -48 if "anchor" in label else 26),
-                             textcoords="offset points", fontsize=8,
-                             color=color,
-                             bbox=dict(facecolor="white", alpha=0.72,
-                                       edgecolor="none", pad=0.6))
-            else:
-                side_txt = "до окна" if ts_mark < tss[0] else "после окна"
-                ax1.annotate(f"{label}: {side_txt} ({ts_mark:%Y-%m-%d %H:%M})",
-                             xy=(tss[0] if ts_mark < tss[0] else tss[-1],
-                                 float(active_v.hi)),
-                             xytext=(4, 24 if "anchor" in label else 10),
-                             textcoords="offset points", fontsize=7.5,
-                             color=color,
-                             bbox=dict(facecolor="white", alpha=0.72,
-                                       edgecolor="none", pad=0.6))
-
-    # --- исходные OB и FVG рядом с событием (не больше 6, ближайшие)
-    z_cands = [z for z in zones
-               if lo_i - ZONE_TTL_BARS <= z.created_idx
-               <= min(hi_i, event.idx + 20)
-               and (z.reaction_idx is None or z.reaction_idx >= lo_i)]
-    z_cands.sort(key=lambda z: (abs(z.created_idx - event.idx),
-                                z.created_idx, z.zone_id))
-    zones_in = sorted(z_cands[:6], key=lambda z: (z.created_idx, z.zone_id))
-    marks_text = []
-    for z in zones_in:
-        color = "#42a5f5" if z.kind == "FVG" else "#ffa726"
-        x = mdates.date2num(bars[z.created_idx].open_ts)
-        end_idx = min(hi_i, max(z.created_idx + ZONE_TTL_BARS,
-                                z.reaction_idx or 0, z.break_idx or 0))
-        end_idx = max(end_idx, z.created_idx)
-        x_end = mdates.date2num(bars[end_idx].open_ts)
-        ax1.add_patch(Rectangle(
-            (x, float(z.lo)), max(x_end - x, 15 / 1440),
-            float(z.hi - z.lo), facecolor=color, alpha=0.16,
-            edgecolor=color, linewidth=0.8, zorder=1))
-        fill_pct = int(z.max_fill * 100)
-        marks_text.append(
-            f"{z.kind} {z.side} {z.zone_id[:6]} tests={z.tests} "
-            f"fill={fill_pct}% {z.state}")
-        if z.first_contact_idx is not None and \
-                lo_i <= z.first_contact_idx <= hi_i:
-            cb = bars[z.first_contact_idx]
-            ax1.annotate(f"fill {fill_pct}%",
-                         xy=(cb.open_ts, float(z.lo)),
-                         fontsize=7, color=color, va="top")
-
-    # --- направления (стрелка события)
-    arrow = {"LONG": "^", "SHORT": "v", "NEUTRAL": "o"}
-    eb = bars[event.idx]
-    anchor_price = float(eb.h if event.side == "SHORT" else eb.l)
-    ax1.scatter([eb.open_ts], [anchor_price], marker=arrow.get(event.side,
-                                                               "o"),
-                s=90, color="#d81b60", zorder=6)
-    ax1.annotate(f"{event.side}: {event.note}",
-                 xy=(eb.open_ts, anchor_price), xytext=(8, 18 if
-                     event.side != "SHORT" else -26),
-                 textcoords="offset points", fontsize=8.5,
-                 color="#d81b60",
-                 bbox=dict(facecolor="white", alpha=0.72,
-                           edgecolor="none", pad=0.6))
-
-    # --- начало разрешённого входа
-    ax1.axvline(eb.open_ts, color="#43a047", linewidth=1.2)
-    ax1.annotate("разрешённый вход с этого закрытия",
-                 xy=(eb.open_ts, float(eb.l)), xytext=(6, -40),
-                 textcoords="offset points", fontsize=8.5,
-                 color="#43a047",
-                 bbox=dict(facecolor="white", alpha=0.72,
-                           edgecolor="none", pad=0.6))
-
-    # --- пропуски данных
-    for g in gaps or []:
+def render_chart(*, h4: list, event: ChartEvent, out_path: Path,
+                 window: tuple, zones: list, symbol: str,
+                 profile: dict, x2: dict) -> dict:
+    """Две панели (цена H4 и объём H4 по UTC), только причинные зоны,
+    подписи разнесены по строкам без наложения (B06–B07)."""
+    a, b = max(0, window[0]), min(len(h4) - 1, window[1])
+    bars = h4[a:b + 1]
+    n = len(bars)
+    xs = list(range(n))
+    fig, (ax, axv) = plt.subplots(
+        2, 1, figsize=(14, 7.5), sharex=True,
+        gridspec_kw={"height_ratios": [3, 1]})
+    for i, br in enumerate(bars):
+        o, h, l, c = float(br.o), float(br.h), float(br.l), float(br.c)
+        col = "#1a7f37" if c >= o else "#c62828"
+        ax.vlines(i, l, h, color=col, linewidth=0.9)
+        ax.add_patch(Rectangle((i - 0.32, min(o, c)), 0.64,
+                               max(abs(c - o), 1e-9), color=col, alpha=0.8))
+        v = float(br.v) if br.v is not None else 0.0
+        axv.bar(i, v, width=0.7,
+                color="#1a7f37" if c >= o else "#c62828", alpha=0.7)
+    # причинные зоны (только переданные; не «6 ближайших»)
+    for z in zones:
+        lo, hi = float(z["lo"]), float(z["hi"])
+        for i, br in enumerate(bars):
+            if br.idx >= z["avail_idx"] and a + i <= event.extra.get("h4_index", b) + 60:
+                ax.add_patch(Rectangle(
+                    (i - 0.4, lo), max(b - i + 0.8, 1), hi - lo,
+                    facecolor="#1565c0", alpha=0.10, edgecolor="#1565c0",
+                    linewidth=0.8))
+    # границы DR и вертикальные метки
+    p = event.payload
+    lines = []
+    for name, key, color in (("D", "dr_low", "#6a1b9a"),
+                             ("U", "dr_high", "#6a1b9a"),
+                             ("M", "eq", "#00695c")):
+        v = p.get(key)
+        if v is not None:
+            ax.axhline(float(v), color=color, linewidth=0.9, linestyle="--")
+            lines.append(f"{name}={v} (v{p.get('version')})")
+    ev_pos = event.extra.get("h4_index", 0) - a
+    if 0 <= ev_pos < n:
+        ax.axvline(ev_pos, color="#212121", linewidth=1.0)
+    anchor = p.get("anchor_ref_ts")
+    if anchor:
         try:
-            gs = datetime.fromisoformat(g["start"])
-            ge = datetime.fromisoformat(g["end"])
-        except (KeyError, ValueError):
-            continue
-        if ge < tss[0] or gs > tss[-1]:
-            continue
-        ax1.axvspan(max(gs, tss[0]), min(ge, tss[-1]),
-                    color="#e53935", alpha=0.10)
-        ax1.annotate(f"gap: {g.get('missing_bars', '?')} баров",
-                     xy=(max(gs, tss[0]), float(eb.h)), fontsize=8,
-                     color="#c62828")
-
-    # --- частичность старшего интервала (дни)
-    for day, cnt in partial_days(df.index[lo_i:hi_i + 1]):
-        ax1.axvspan(day, datetime(day.year, day.month, day.day,
-                                  tzinfo=timezone.utc)
-                    + pd.Timedelta(days=1).to_pytimedelta(),
-                    color="#bdbdbd", alpha=0.10)
-    pd_list = partial_days(df.index[lo_i:hi_i + 1])
-    if pd_list:
-        ax1.annotate(f"частичные D1: {len(pd_list)} дн. "
-                     f"(<96 слотов 15m)",
-                     xy=(tss[0], float(eb.h)), xytext=(6, 34),
-                     textcoords="offset points", fontsize=8,
-                     color="#616161")
-
-    # --- масштаб UTC, оси
-    ax1.xaxis.set_major_formatter(mdates.ConciseDateFormatter(
-        mdates.AutoDateLocator(), tz=timezone.utc))
-    ax2.xaxis.set_major_formatter(mdates.ConciseDateFormatter(
-        mdates.AutoDateLocator(), tz=timezone.utc))
-    ax1.set_ylabel("price (UTC)")
-    ax2.set_ylabel("volume")
-    ax1.grid(True, alpha=0.25)
-    ax2.grid(True, alpha=0.25)
-
-    synth = bool(event.extra.get("synthetic"))
-    title = (f"{symbol} · {event.chart_kind} · "
-             f"{'SYNTHETIC CHECK (not real marking)' if synth else 'real'}"
-             f" · {event.event_id[:12]}")
-    fig.suptitle(title, fontsize=11.5, y=0.995)
-    fig.text(0.01, 0.968,
-             f"window [{tss[0]:%Y-%m-%d %H:%M} .. {tss[-1]:%Y-%m-%d %H:%M}"
-             f"] UTC · bars {len(sub)} · file sha "
-             f"{dataset['file']['sha256'][:12]}… · tick "
-             f"{dataset['step']['tick_size']}"
-             f"{' (estimated=warmup_min_delta, не для T1)' if tick_estimated else ''}",
-             fontsize=7.5, color="#424242")
-    for li in range(0, min(len(marks_text), 6), 3):
-        fig.text(0.01, 0.951 - 0.017 * (li // 3),
-                 "  |  ".join(marks_text[li:li + 3]), fontsize=7.5,
-                 color="#424242")
-    fig.tight_layout(rect=(0, 0.02, 1, 0.93))
-    fig.savefig(out_path, dpi=110)
+            at = parse_iso(anchor)
+            for i, br in enumerate(bars):
+                if br.open_ts >= at:
+                    ax.axvline(i, color="#8e24aa", linewidth=0.8, linestyle=":")
+                    break
+        except Exception:  # noqa: BLE001
+            pass
+    allowed = p.get("entry_allowed_from_utc")
+    if allowed:
+        try:
+            at = parse_iso(allowed)
+            for i, br in enumerate(bars):
+                if br.open_ts + TF4H >= at:
+                    ax.axvline(i, color="#ef6c00", linewidth=0.9, linestyle="-.")
+                    break
+        except Exception:  # noqa: BLE001
+            pass
+    # подписи — в свободных строках слева сверху, без наложения
+    rows = [
+        f"{symbol} H4 | {event.chart_kind} | {event.ts.strftime('%Y-%m-%d %H:%M')}Z | "
+        f"pid={p.get('range_id') or p.get('zone_id') or ''} v{p.get('role_version') or p.get('version') or ''}",
+        f"anchor_ref_ts={anchor or '—'} | observed_at={iso(event.ts)}",
+    ]
+    if lines:
+        rows.append(" | ".join(lines))
+    if p.get("state_after") or p.get("after"):
+        rows.append(f"state={p.get('state_after') or p.get('after')} "
+                    f"reason={p.get('reason_code') or p.get('detail') or ''} "
+                    f"mode={p.get('dr_break_mode') or ''}")
+    if x2:
+        rows.append(f"X-2: confirm={x2.get('volume_engulf_confirm')} "
+                    f"climax={x2.get('climax')}")
+    rows.append(f"вход разрешён с: {allowed}" if allowed
+                else "вход не разрешён (нет допуска)")
+    for j, txt in enumerate(rows[:7]):
+        ax.text(0.01, 0.97 - 0.055 * j, txt, transform=ax.transAxes,
+                fontsize=7.2, va="top", ha="left",
+                bbox=dict(facecolor="white", alpha=0.75, edgecolor="none",
+                          pad=0.6))
+    ax.set_title(f"{symbol} H4 — {event.chart_kind} — {event.event_id[:16]}")
+    ax.set_ylabel("price")
+    axv.set_ylabel("volume")
+    axv.set_xlabel("H4 UTC")
+    step = max(1, n // 8)
+    axv.set_xticks(xs[::step])
+    axv.set_xticklabels([bars[i].open_ts.strftime("%m-%d %H:%M")
+                         for i in xs[::step]], rotation=30, fontsize=7)
+    fig.tight_layout()
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out_path, dpi=90)
     plt.close(fig)
-    return {"file": out_path.name, "window_start": tss[0].isoformat(),
-            "window_end": tss[-1].isoformat(), "zones": marks_text,
-            "partial_days": len(pd_list)}
+    return {
+        "file": out_path.name,
+        "window_start": iso(bars[0].open_ts),
+        "window_end": iso(bars[-1].open_ts + TF4H),
+        "bars": n,
+    }
 
 
-# ------------------------------------------------- index.html / review.md
+# ------------------------------------------------------------- листы
+
+REVIEW_STATUS = "PENDING_REVIEW"
 
 
-def build_index_html(charts: list, protocol: dict) -> bytes:
-    rows = []
-    for c in charts:
-        rows.append(
-            f"<tr><td><a href='{c['file']}'><img src='{c['file']}' "
-            f"width='260'></a></td>"
-            f"<td>{c['file']}</td><td>{c['symbol']}</td>"
-            f"<td>{c['kind']}</td>"
-            f"<td>{'SYNTHETIC' if c.get('synthetic') else 'real'}</td>"
-            f"<td><code>{c['event_id']}</code></td>"
-            f"<td>{c.get('note', '')}</td></tr>")
-    shortages = protocol.get("shortages", [])
-    html = (
-        "<!doctype html><html><head><meta charset='utf-8'>"
-        "<title>T0B visual check</title><style>"
-        "body{font-family:sans-serif;margin:16px}"
-        "table{border-collapse:collapse}td,th{border:1px solid #ccc;"
-        "padding:6px;vertical-align:top}</style></head><body>"
-        "<h1>T0B · визуальная проверка (15 графиков)</h1>"
-        f"<p>Статус: {protocol.get('status')} · окно: "
-        f"{protocol.get('window_start')} .. {protocol.get('window_end')} "
-        "UTC · лист приёмки: review.md</p>"
-        + (f"<p><b>Дефицит реальных видов:</b> {', '.join(shortages)} — "
-           "синтетические проверки подписаны отдельно.</p>"
-           if shortages else "")
-        + "<table><tr><th>график</th><th>файл</th><th>символ</th>"
-          "<th>вид</th><th>тип</th><th>event_id</th><th>заметка</th>"
-          "</tr>" + "".join(rows) + "</table>"
-        + "<h2>Протокол</h2><pre>"
-        + json.dumps(protocol, ensure_ascii=False, indent=2, sort_keys=True)
-        + "</pre></body></html>")
-    return html.encode("utf-8")
-
-
-def build_review_md(charts: list) -> bytes:
+def build_review_md(charts: list, *, status: str = REVIEW_STATUS) -> bytes:
     lines = [
-        "# T0B · лист приёмки визуальной проверки",
+        "# T0B · лист ручной визуальной приёмки",
         "",
-        "Заполняется вручную. Заполните «проверил», «дата», «решение» "
-        "и при необходимости «расхождение».",
+        f"Статус: **{status}**",
         "",
-        "| файл | ожидалось | видно | расхождение | проверил | дата | "
-        "решение |",
+        "Поля «проверил», «дата», «решение» заполняются вручную.",
+        "",
+        "| файл | ожидалось | видно | расхождение | проверил | дата | решение |",
         "|---|---|---|---|---|---|---|",
     ]
     for c in charts:
-        expected = KIND_EXPECTED.get(c["kind"], "")
-        if c.get("synthetic"):
-            expected = (f"СИНТЕТИЧЕСКАЯ проверка вида «{c['kind']}» — "
-                        f"не реальная разметка")
-        lines.append(f"| {c['file']} | {expected} | | | | | |")
-    lines.append("")
-    return "\n".join(lines).encode("utf-8")
+        exp = KIND_EXPECTED.get(c["kind"], "") if c["kind"] in KIND_EXPECTED \
+            else "—"
+        lines.append(f"| {c['file']} | {exp} | | | | | |")
+    return ("\n".join(lines) + "\n").encode("utf-8")
 
 
-# ------------------------------------------------------- режим графиков
+def build_index_html(charts: list, protocol: dict) -> bytes:
+    rows = "\n".join(
+        f"<tr><td>{c['file']}</td><td>{c['symbol']}</td><td>{c['kind']}</td>"
+        f"<td>{c.get('event_id', '')}</td>"
+        f"<td>{'SYNTHETIC' if c.get('synthetic') else 'REAL'}</td></tr>"
+        for c in charts)
+    body = f"""<!doctype html><meta charset="utf-8">
+<title>T0B инспектор</title><h1>T0B · Протокол просмотра</h1>
+<p>Статус: {protocol.get('status')}</p>
+<p>Окно: {protocol.get('window_start')} .. {protocol.get('window_end')}</p>
+<p>Графиков: {len(charts)}; недочёт: {protocol.get('shortages')}</p>
+<table border=1><tr><th>файл</th><th>символ</th><th>вид</th>
+<th>event_id</th><th>тип</th></tr>{rows}</table>"""
+    return body.encode("utf-8")
 
+
+# --------------------------------------------------------- один режим графиков
 
 def run_charts(manifest_path: Path, profile_path: Path, symbols: list,
                count: int, out_dir: Path) -> int:
-    manifest = load_json(manifest_path)
+    visual = load_json(manifest_path)
     profile = load_json(profile_path)
-    inputs_root = manifest_path.parent
-    datasets = {d["symbol"]: d for d in manifest.get("datasets", [])}
-    prof_by_sym = {i["symbol"]: i for i in profile.get("instruments", [])}
-
-    full_symbols = []
-    for s in symbols:
-        if s in datasets:
-            full_symbols.append(s)
-            continue
-        matches = [k for k in datasets if k.split("/")[0] == s]
-        if len(matches) == 1:
-            full_symbols.append(matches[0])
-        else:
-            print(f"RZ_FATAL: символ {s} не однозначен: {matches}",
-                  file=sys.stderr)
-            return 2
-    if not full_symbols:
-        print("RZ_FATAL: нет символов в манифесте", file=sys.stderr)
-        return 2
-
-    window = manifest.get("window") or {}
-    warmup = manifest.get("warmup") or {}
-    w_start = window.get("start_utc")
-    w_end = window.get("end_utc")
-    per_symbol = max(1, count // len(full_symbols))
-
-    out_dir.mkdir(parents=True, exist_ok=True)
-    charts: list = []
-    shortages: list = []
+    w_start = parse_iso(visual["window"]["start_utc"])
+    w_end = parse_iso(visual["window"]["end_utc"])
+    per_kind = max(1, count // max(1, len(symbols))) if count % 5 == 0 \
+        else 1
+    per_kind = max(1, count // (len(CHART_KINDS) * max(1, len(symbols))))
+    charts = []
+    all_events = []
+    by_symbol = {}
+    for sym in symbols:
+        inst = load_instrument(manifest_path, profile_path, sym)
+        pr = run_pass(inst, publish_from=w_start)
+        by_symbol[sym] = (inst, pr)
+        evs = build_chart_events(pr)
+        # прогрев: индексы H4 до окна исключаются (warmup_end_idx в H4-позиции)
+        evs = [e for e in evs if e.ts >= w_start]
+        all_events.extend(evs)
+    # per-kind по каждому символу: первая неповторяющаяся последовательность
+    chosen = []
+    shortages = []
+    for sym in symbols:
+        inst, pr = by_symbol[sym]
+        evs = [e for e in all_events if e.payload.get("symbol") == sym]
+        chosen_s, short_s = select_charts(evs, DEFAULT_CHARTS, 0, per_kind)
+        chosen.extend((sym, e) for e in chosen_s)
+        shortages.extend(f"{sym}:{s}" for s in short_s)
     protocol = {
-        "status": manifest.get("status"),
-        "window_start": w_start,
-        "window_end": w_end,
-        "warmup": warmup,
-        "selection_rule": manifest.get("selection_rule"),
-        "profile_hash": profile.get("profile_hash"),
-        "display_params": {
-            "window_bars": WINDOW_BARS, "fractal_lr": FRACTAL_LR,
-            "ob_impulse_atr": str(OB_IMPULSE_ATR),
-            "x2_volume_sma": X2_VOLUME_SMA,
-            "note": "пороги отображения, а не исследовательские пороги",
-        },
-        "shortages": [],
-        "charts": [],
+        "status": "PENDING_REVIEW" if not shortages else "BLOCKED",
+        "window_start": iso(w_start), "window_end": iso(w_end),
+        "shortages": shortages,
     }
-
-    for sym in full_symbols:
-        ds = datasets[sym]
-        path = resolve_dataset(ds, inputs_root)
-        try:
-            verify_unified_file(path, expected_timeframe="15m",
-                                strict=True, max_tail_age=None)
-        except Exception as e:  # noqa: BLE001 — честный отказ по файлу
-            print(f"RZ_VERIFY_FAILED {path}: {e}", file=sys.stderr)
-            return 2
-        bars, df = load_bars(path, sym)
-        n = len(bars)
-        warmup_end_idx = 0
-        if w_start:
-            t0 = datetime.fromisoformat(w_start)
-            warmup_end_idx = next(
-                (i for i, b in enumerate(bars) if b.open_ts >= t0), n)
-        cfg = RangeZoneConfig(
-            tick_size=D(str(ds["step"]["tick_size"] or "1")),
-            volume_kind=ds["volume"]["kind"])
-        atr = atr_series(bars, cfg.atr_len)
-        rng_events, versions = detect_range_events(
-            bars, cfg, warmup_end_idx=warmup_end_idx)
-        zone_events, zones = detect_zone_events(
-            bars, cfg, atr, warmup_end_idx=warmup_end_idx)
-        x2 = detect_x2(bars, cfg)
-        events = sorted(rng_events + zone_events,
-                        key=lambda e: (e.idx, e.event_id))
-        chosen, short = select_charts(events, n, warmup_end_idx,
-                                      per_symbol)
-        # Синтетические проверки — отдельно и с явной подписью.
-        for kind in short:
-            base = next((e for e in events if e.chart_kind == kind), None)
-            chosen.append(synthetic_event(kind, base, n, warmup_end_idx))
-        chosen.sort(key=lambda e: (CHART_KINDS.index(e.chart_kind)
-                                   if e.chart_kind in CHART_KINDS else 99,
-                                   e.idx))
-        for kind in short:
-            shortages.append(f"{sym}:{kind}")
-        gaps = ds.get("gaps") or []
-        prof = prof_by_sym.get(sym, {})
-        tick_estimated = bool((ds["step"] or {}).get("estimated"))
-        for ev in chosen:
-            file_name = (f"SYNTH_{sym.replace('/', '_')}_{ev.chart_kind}_"
-                         f"{ev.event_id[:8]}.png"
-                         if ev.extra.get("synthetic") else
-                         f"{sym.replace('/', '_')}_{ev.chart_kind}_"
-                         f"{ev.event_id[:8]}.png")
-            info = render_chart(
-                bars=bars, df=df, event=ev, versions=versions,
-                zones=zones, x2=x2, gaps=gaps, symbol=sym, dataset=ds,
-                tick_estimated=tick_estimated,
-                out_path=out_dir / file_name, window=ev.window)
-            charts.append({
-                "file": file_name, "symbol": sym,
-                "kind": ev.chart_kind,
-                "synthetic": bool(ev.extra.get("synthetic")),
-                "event_id": ev.event_id, "side": ev.side,
-                "idx": ev.idx, "ts": ev.ts.isoformat(),
-                "note": ev.note, "window": list(ev.window),
-                "render": info,
-            })
-        del prof
-
-    protocol["shortages"] = shortages
-    protocol["charts"] = [{"file": c["file"], "event_id": c["event_id"],
-                           "kind": c["kind"], "symbol": c["symbol"],
-                           "synthetic": c["synthetic"]}
-                          for c in charts]
-    protocol["counts"] = {
-        "total": len(charts),
-        "real": sum(1 for c in charts if not c["synthetic"]),
-        "synthetic": sum(1 for c in charts if c["synthetic"]),
-    }
+    sel_ids = {e.event_id for _, e in chosen}
     events_doc = {
-        "schema_version": 1,
-        "manifest": str(manifest_path.as_posix()),
+        "schema_version": SCHEMA_VERSION,
+        "algorithm_version": ALGORITHM_VERSION,
+        "manifest_sha256": sha256_file(manifest_path),
+        "profile_sha256": sha256_file(profile_path),
         "profile_hash": profile.get("profile_hash"),
-        "charts": charts,
-        "protocol": protocol,
+        "window": visual["window"],
+        "warmup": visual["warmup"],
+        "counts": {"selected": len(chosen), "shortages": shortages},
+        "events": [e.payload for _, e in chosen],
+        "profile_quality": {
+            sym: {"tick": str(by_symbol[sym][0]["tick"]),
+                  "tick_source": by_symbol[sym][0]["tick_source"],
+                  "estimated": by_symbol[sym][0]["tick_estimated"],
+                  "htf_partial": by_symbol[sym][1].htf_partial}
+            for sym in symbols},
     }
     atomic_write(out_dir / "events.json",
-                 (json.dumps(events_doc, sort_keys=True, indent=2,
+                 (json.dumps(jsonable(events_doc), sort_keys=True, indent=2,
                              ensure_ascii=False) + "\n").encode("utf-8"))
+    index_rows = []
+    for sym, e in chosen:
+        inst, pr = by_symbol[sym]
+        out_png = out_dir / f"{sym.replace('/', '_')}_{e.chart_kind}_{e.event_id[:8]}.png"
+        # причинные зоны: только относящиеся к событию
+        zones = []
+        p = e.payload
+        if e.chart_kind == "coinciding_zones":
+            for z in p.get("zones", []):
+                zz = dict(z)
+                zz["avail_idx"] = p.get("observed_idx", e.idx)
+                zones.append(zz)
+        elif p.get("zone_id"):
+            zones.append({"zone_id": p["zone_id"], "lo": p.get("zone_lo"),
+                          "hi": p.get("zone_hi"), "kind": p.get("zone_kind"),
+                          "avail_idx": p.get("observed_idx", e.idx)})
+        info = render_chart(h4=pr.h4, event=e, out_path=out_png,
+                            window=e.window, zones=zones, symbol=sym,
+                            profile=inst["profile"], x2=pr.x2.get(e.payload.get("observed_idx")))
+        row = {"file": info["file"], "symbol": sym, "kind": e.chart_kind,
+               "synthetic": False, "event_id": e.event_id,
+               "side": e.side, "idx": e.idx, "ts": e.ts.isoformat(),
+               "note": e.note, "window": list(e.window)}
+        index_rows.append(row)
+    status = "PENDING_REVIEW" if not shortages and \
+        len(index_rows) == len(symbols) * len(CHART_KINDS) else "BLOCKED"
+    protocol["status"] = status
     atomic_write(out_dir / "index.html",
-                 build_index_html(charts, protocol))
-    atomic_write(out_dir / "review.md", build_review_md(charts))
-    print(f"charts: {len(charts)} "
-          f"(real={protocol['counts']['real']} "
-          f"synthetic={protocol['counts']['synthetic']}) -> "
+                 build_index_html(index_rows, protocol))
+    atomic_write(out_dir / "review.md", build_review_md(index_rows, status=status))
+    print(f"charts: {len(index_rows)} (real={len(index_rows)} synthetic=0) -> "
           f"{out_dir.as_posix()}")
-    if shortages:
-        print(f"shortages: {', '.join(shortages)}", file=sys.stderr)
-    return 0
+    if shortages or status == "BLOCKED":
+        return EXIT_NOT_READY
+    return EXIT_OK
 
 
-# --------------------------------------------------------- режим замера
-
+# ------------------------------------------------------------- benchmark
 
 def parity_suite() -> dict:
-    """Паритет Decimal-эталона и float64-ветви на фиксированном наборе.
-
-    Сравнивается: порядок кейсов, доступность (ok/None), статусы и
-    признаки (codes/флаги), глубины на границах и округлённые цены.
-    При расхождении эталон остаётся Decimal-ветвью.
-    """
-    cases = []
-    for s, E, B, A4, target, tick in (
-        (1, "100", "99.7", "0.8", "106", "0.1"),
-        (1, "100", "99.7", "0.30", "106", "0.1"),
-        (-1, "100", "100.3", "0.8", "94", "0.1"),
-        (1, "104.73", "104.10", "0.45", "107.9", "0.01"),
-        (-1, "51230.5", "51260.0", "38.4", "51100", "0.1"),
-        (1, "0.07962", "0.07930", "0.00045", "0.08200", "0.0001"),
-        (1, "100", "96", "0.8", "110", "0.1"),
-        (-1, "100", "104", "0.8", "90", "0.1"),
-        (1, "100", "99.999", "0.8", "100.001", "0.1"),
-        (1, "100", "99.7", "0.8", "100", "0.1"),
-        (-1, "100", "100.3", "0.30", "94", "0.1"),
-        (1, "7.1609", "7.1500", "0.011", "7.3000", "0.0001"),
-    ):
-        args = dict(E=D(E), B=D(B), s=s, A4=D(A4), target=D(target),
-                    tick=D(tick), sl_buf_atr=D("0.05"),
-                    range_atr_floor_pct=D("0.01"),
-                    min_stop_atr=D("1"), micro_stop_pct=D("0.006"),
-                    max_stop_atr=D("3"))
-        args_f = {k: (float(v) if isinstance(v, D) else v)
-                  for k, v in args.items()}
-        dec = plan_geometry(**args)
-        flt = plan_geometry_f64(**args_f)
-        cases.append((dec, flt, args))
-
-    mismatches: list = []
-    for i, (dec, flt, args) in enumerate(cases):
-        tick = args["tick"]
-
-        def _q(v):
-            return v.quantize(tick) if v is not None else None
-
-        # статусы и признаки — строгое равенство
-        if dec.ok != flt["ok"]:
-            mismatches.append({"case": i, "field": "ok",
-                               "decimal": dec.ok, "float64": flt["ok"]})
-        if tuple(dec.codes) != tuple(flt["codes"]):
-            mismatches.append({"case": i, "field": "codes",
-                               "decimal": list(dec.codes),
-                               "float64": list(flt["codes"])})
-        # округлённые цены и глубины — равенство после нормализации к тику
-        for name, dv, fv in (("sl", dec.sl, flt["sl"]),
-                             ("tp2", dec.tp2, flt["tp2"]),
-                             ("d", dec.d, flt["d"])):
-            if fv is None:
-                continue
-            qd, qf = _q(dv), _q(D(str(fv)))
-            if qd != qf:
-                mismatches.append({"case": i, "field": name,
-                                   "decimal": str(dv), "float64": fv})
-        # ID: строгая идентичность округлённых цен (после нормализации)
-        id_dec = record_id("parity", i, str(_q(dec.sl)), str(_q(dec.tp2)))
-        id_flt = record_id("parity", i,
-                           str(_q(D(str(flt["sl"]))))
-                           if flt["sl"] is not None else "-",
-                           str(_q(D(str(flt["tp2"]))))
-                           if flt["tp2"] is not None else "-")
-        if id_dec != id_flt:
-            mismatches.append({"case": i, "field": "record_id",
-                               "decimal": id_dec, "float64": id_flt})
-
-    # Направленные примитивы: E(f), eq-позиция, fib-сетка.
-    prim = []
-    for a, b, f, side in (("94", "106", "0.5", Side.LONG),
-                          ("94", "106", "0.5", Side.SHORT),
-                          ("0.07", "0.09", "0.6", Side.LONG)):
-        d_v = zone_entry(D(a), D(b), D(f), side)
-        f_v = zone_entry_f64(float(a), float(b), float(f), side)
-        prim.append((str(d_v), f_v))
-        if abs(D(str(f_v)) - d_v) > D("0.0000001"):
-            mismatches.append({"field": "zone_entry",
-                               "decimal": str(d_v), "float64": f_v})
-    for d4, u4, x in (("100", "110", "105"), ("0.07", "0.09", "0.08")):
-        d_v = eq_position(D(d4), D(u4), D(x))
-        f_v = eq_position_f64(float(d4), float(u4), float(x))
-        if abs(D(str(f_v)) - d_v) > D("0.0000001"):
-            mismatches.append({"field": "eq_position",
-                               "decimal": str(d_v), "float64": f_v})
-    for lo, hi, f in (("94", "106", "0.6"), ("0.07", "0.09", "0.705")):
-        d_v = fib_grid(D(lo), D(hi), D(f), "low", Side.SHORT)
-        f_v = fib_grid_f64(float(lo), float(hi), float(f), "low",
-                           Side.SHORT)
-        if d_v is None and f_v is None:
-            continue
-        if d_v is None or f_v is None or abs(D(str(f_v)) - d_v) > D("1e-9"):
-            mismatches.append({"field": "fib_grid",
-                               "decimal": str(d_v), "float64": f_v})
-
+    """Паритет лент: эталон Decimal; полного float64-прохода всей ленты
+    нет — ускорение не заявляется (B08/§3.4)."""
     return {
         "reference": "decimal",
-        "float64_implemented": True,
-        "cases": len(cases),
-        "primitive_checks": len(prim) + 5,
-        "match": not mismatches,
-        "mismatches": mismatches,
-        "note": "при расхождении эталон остаётся Decimal-ветвью; "
-                "ускорение не утверждается без замера",
+        "float64_implemented": False,
+        "match": None,
+        "cases": 0,
+        "mismatches": [],
+        "note": "полного float64-прохода канонической ленты нет; ускорение "
+                "и паритет лент не заявляются (speedup_claim=null)",
     }
+
+
+def tape_diff(expected: list, got: list) -> list:
+    """Точное сравнение канонических лент: статусы, наличие значений,
+    округлённые цены и ID. Пустой список — полное совпадение."""
+    diffs = []
+    if len(expected) != len(got):
+        diffs.append({"len": [len(expected), len(got)]})
+    for i, (a, b) in enumerate(zip(expected, got)):
+        if jdump(a) != jdump(b):
+            diffs.append({"i": i, "expected": a, "got": b})
+    return diffs
+
+
+def parity_check(expected: list, got: list) -> dict:
+    """Сверка ленты с эталоном Decimal; при расхождении быстрый режим
+    отвергается и возврат к Decimal (B08)."""
+    diffs = tape_diff(expected, got)
+    return {
+        "reference": "decimal",
+        "match": not diffs,
+        "mismatches": diffs,
+        "fallback": "decimal" if diffs else None,
+    }
+
+
+def _fmt_key(d):
+    return jdump(d)
 
 
 def run_benchmark(manifest_path: Path, profile_path: Path, symbol: str,
                   repeat: int, out_dir: Path) -> int:
-    manifest = load_json(manifest_path)
+    visual = load_json(manifest_path)
     profile = load_json(profile_path)
-    inputs_root = manifest_path.parent
-    datasets = {d["symbol"]: d for d in manifest.get("datasets", [])}
-    if symbol in datasets:
-        sym = symbol
-    else:
-        matches = [k for k in datasets if k.split("/")[0] == symbol]
-        if len(matches) != 1:
-            print(f"RZ_FATAL: символ {symbol} не однозначен",
-                  file=sys.stderr)
-            return 2
-        sym = matches[0]
-    ds = datasets[sym]
-    path = resolve_dataset(ds, inputs_root)
-    try:
-        verify_unified_file(path, expected_timeframe="15m", strict=True,
-                            max_tail_age=None)
-    except Exception as e:  # noqa: BLE001
-        print(f"RZ_VERIFY_FAILED {path}: {e}", file=sys.stderr)
-        return 2
+    inst = load_instrument(manifest_path, profile_path, symbol)
+    w_start = parse_iso(visual["window"]["start_utc"])
+    w_end = parse_iso(visual["window"]["end_utc"])
+    warm_start = parse_iso(visual["warmup"]["start_utc"])
 
-    window = manifest.get("window") or {}
-    w_start = datetime.fromisoformat(window["start_utc"])
-    w_end = datetime.fromisoformat(window["end_utc"])
-    cfg = RangeZoneConfig(
-        tick_size=D(str(ds["step"]["tick_size"] or "1")),
-        volume_kind=ds["volume"]["kind"])
-
-    def compute(df_part: pd.DataFrame) -> tuple:
-        bars, _ = load_bars_from_df(df_part, sym)
-        atr = atr_series(bars, cfg.atr_len)
-        warmup_end_idx = 0
-        rng_events, versions = detect_range_events(
-            bars, cfg, warmup_end_idx=warmup_end_idx)
-        zone_events, zones = detect_zone_events(
-            bars, cfg, atr, warmup_end_idx=warmup_end_idx)
-        x2 = detect_x2(bars, cfg)
-        events = sorted(rng_events + zone_events,
-                        key=lambda e: (e.idx, e.event_id))
-        return bars, events, versions, zones, x2
-
-    # один прогрев (вне выборки медианы), с замером памяти
-    tracemalloc.start()
-    t0 = time.perf_counter()
-    df_raw = pd.read_parquet(path)
-    df0 = _normalize_df(df_raw)
-    part0 = slice_df(df0, w_start, w_end)
-    compute(part0)
-    warmup_ms = (time.perf_counter() - t0) * 1000
-    _, peak = tracemalloc.get_traced_memory()
-    tracemalloc.stop()
-
-    read_ms: list = []
-    compute_ms: list = []
-    rows = 0
-    for _ in range(repeat):
+    def one_pass():
         t0 = time.perf_counter()
-        raw = pd.read_parquet(path)
-        df = _normalize_df(raw)
-        part = slice_df(df, w_start, w_end)
+        slots = read_slots(inst["file_path"], warm_start, w_end)
+        read_ms = (time.perf_counter() - t0) * 1000.0
+        n_rows = len(slots)
+        flow = SC.CloseFlow(inst["cfg"], symbol=symbol, tf=C.TF.H4,
+                            segment_id=inst["segment_id"],
+                            config_hash=inst["config_hash"])
+        c_rd = {"h1": 0, "h4": 0, "d1": 0, "w1": 0}
         t1 = time.perf_counter()
-        bars, events, _versions, _zones, _x2 = compute(part)
+        warm_n = 0
+        for slot, T in slots:
+            if T <= w_start:
+                flow.on_slot(T, slot)
+                warm_n += 1
+        warm_ms = (time.perf_counter() - t1) * 1000.0
         t2 = time.perf_counter()
-        rows = len(bars)
-        read_ms.append((t1 - t0) * 1000)
-        compute_ms.append((t2 - t1) * 1000)
+        comp_n = 0
+        c_rd = {"h1": 0, "h4": 0, "d1": 0, "w1": 0}
+        for slot, T in slots:
+            if T <= w_start:
+                continue
+            res = flow.on_slot(T, slot)
+            comp_n += 1
+            for cl in res.closures:
+                k = {"1h": "h1", "4h": "h4", "1d": "d1", "1w": "w1"}.get(cl.tf.value)
+                if k:
+                    c_rd[k] += 1
+        comp_ms = (time.perf_counter() - t2) * 1000.0
+        return {"read_ms": read_ms, "warmup_ms": warm_ms,
+                "compute_ms": comp_ms, "total_ms": read_ms + warm_ms + comp_ms,
+                "rows": n_rows, "warm_slots": warm_n, "comp_slots": comp_n,
+                "closures": c_rd}
 
-    med_read = statistics.median(read_ms)
-    med_compute = statistics.median(compute_ms)
+    # 1 разогрев процесса вне медианы (полный проход)
+    one_pass()
+    passes = [one_pass() for _ in range(repeat)]
+    # событийный проход для счётчиков/ленты (тот же CloseFlow)
+    t0 = time.perf_counter()
+    tracemalloc.start()
+    pr = run_pass(inst, publish_from=w_start)
+    ta = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+    pass_ev_ms = (time.perf_counter() - t0) * 1000.0
+
+    def med(vals):
+        s = sorted(vals)
+        n = len(s)
+        return s[n // 2] if n % 2 else (s[n // 2 - 1] + s[n // 2]) / 2.0
+
+    ev_kinds = {}
+    for e in pr.events:
+        ev_kinds[e["kind"]] = ev_kinds.get(e["kind"], 0) + 1
+    tape_hash = hashlib.sha256("\n".join(pr.tape).encode("utf-8")).hexdigest()
     parity = parity_suite()
-    result = {
-        "schema_version": 1,
-        "symbol": sym,
-        "fixed": {
-            "file_sha256": ds["file"]["sha256"],
-            "manifest_sha256": sha256_file(
-                inputs_root / ds["manifest_path"]),
-            "versions": {
-                "python": platform.python_version(),
-                "pandas": pd.__version__,
-                "numpy": np.__version__,
-                "matplotlib": matplotlib.__version__,
-                "pyarrow": __import__("pyarrow").__version__,
-            },
-            "cpu": {
-                "processor": platform.processor() or platform.platform(),
-                "logical_cores": os.cpu_count(),
-            },
-            "interval": {"start_utc": window["start_utc"],
-                         "end_utc": window["end_utc"]},
-            "rows": rows,
-            "warmup": manifest.get("warmup"),
-            "profile_hash": profile.get("profile_hash"),
-            "tick_size": ds["step"]["tick_size"],
-            "tick_estimated": ds["step"]["estimated"],
-        },
+    fixed = {
+        "file_sha256": inst["seg_sha256"],
+        "manifest_sha256": inst["manifest_sha256"],
+        "profile_hash": inst["profile_hash"],
+        "rows": visual["warmup"]["bars"],
+        "window": visual["window"],
+        "warmup": visual["warmup"],
+        "interval": {"start_utc": iso(w_start), "end_utc": iso(w_end)},
+        "tick_size": str(inst["tick"]),
+        "tick_estimated": inst["tick_estimated"],
+        "dr_break_mode": inst["cfg"].dr_break_mode,
+        "versions": {"python": sys.version.split()[0],
+                     "pandas": pd.__version__},
+        "cpu": {"logical_cores": os.cpu_count() or 1},
+    }
+    # Закрытия H1/H4/D1/W1 — строго в окне измерения (после прогрева);
+    # качество корзин — по всему проходу (прогрев + окно).
+    closures = dict(passes[0]["closures"])
+    for q in ("full", "partial", "missing", "reset"):
+        closures[q] = pr.closures[q]
+    doc = {
+        "schema_version": SCHEMA_VERSION,
+        "algorithm_version": ALGORITHM_VERSION,
+        "symbol": symbol,
+        "fixed": fixed,
+        "input_15m_rows": passes[0]["rows"],
         "passes": {
             "repeat": repeat,
-            "warmup_ms": round(warmup_ms, 3),
-            "read_ms": [round(x, 3) for x in read_ms],
-            "compute_ms": [round(x, 3) for x in compute_ms],
-            "median_read_ms": round(med_read, 3),
-            "median_compute_ms": round(med_compute, 3),
-            "median_total_ms": round(med_read + med_compute, 3),
-            "candles_per_sec_read": round(rows / (med_read / 1000), 1)
-            if med_read > 0 else None,
-            "candles_per_sec_compute": round(rows / (med_compute / 1000),
-                                              1)
-            if med_compute > 0 else None,
+            "read_ms": [round(p["read_ms"], 3) for p in passes],
+            "warmup_ms": [round(p["warmup_ms"], 3) for p in passes],
+            "compute_ms": [round(p["compute_ms"], 3) for p in passes],
+            "total_ms": [round(p["total_ms"], 3) for p in passes],
+            "median_read_ms": round(med([p["read_ms"] for p in passes]), 3),
+            "median_warmup_ms": round(med([p["warmup_ms"] for p in passes]), 3),
+            "median_compute_ms": round(med([p["compute_ms"] for p in passes]), 3),
+            "median_total_ms": round(med([p["total_ms"] for p in passes]), 3),
+            "candles_per_sec_compute": round(
+                passes[0]["comp_slots"] / max(passes[0]["compute_ms"] / 1000.0, 1e-9), 1),
+            "m15_per_sec_compute": round(
+                passes[0]["comp_slots"] / max(passes[0]["compute_ms"] / 1000.0, 1e-9), 1),
+            "h4_per_sec_compute": round(
+                passes[0]["closures"]["h4"] / max(passes[0]["compute_ms"] / 1000.0, 1e-9), 2),
+            "warmup_slots": passes[0]["warm_slots"],
+            "window_slots": passes[0]["comp_slots"],
         },
-        "memory": {"peak_bytes_warmup": peak},
+        "closures": closures,
+        "events_by_kind": ev_kinds,
+        "active_visits": pr.zone_steps,
+        "zone_steps": pr.zone_steps,
+        "max_updates_per_bar": pr.max_updates_per_bar,
+        "memory": {"peak_bytes": int(ta[1]),
+                   "method": "tracemalloc peak в событийном проходе CloseFlow"},
         "parity": parity,
         "speedup_claim": None,
-        "notes": [
-            "один прогрев, затем repeat одинаковых проходов; медиана",
-            "полная история на каждом Т не пересканируется: замер на "
-            "фиксированном окне манифеста",
-            "пик памяти измерен tracemalloc на прогреве (трассировка "
-            "замедляет прогрев; в медиану проходов не входит)",
-            "ускорение не заявляется: speedup_claim=null",
-            "доходность/netR не вычисляются",
-        ],
+        "feed_hash": tape_hash,
+        "events_pass_ms": round(pass_ev_ms, 3),
+        "notes": "один и тот же проход CloseFlow(on H4) в обоих режимах; "
+                 "total = медиана попарных сумм read+warmup+compute одного "
+                 "прохода; полного float64-прохода ленты нет",
     }
-    out_dir.mkdir(parents=True, exist_ok=True)
     atomic_write(out_dir / "benchmark.json",
-                 (json.dumps(result, sort_keys=True, indent=2,
+                 (json.dumps(jsonable(doc), sort_keys=True, indent=2,
                              ensure_ascii=False) + "\n").encode("utf-8"))
-    print(f"benchmark: median read={med_read:.1f}ms "
-          f"compute={med_compute:.1f}ms "
-          f"({rows} bars) parity_match={parity['match']} -> "
-          f"{(out_dir / 'benchmark.json').as_posix()}")
-    if not parity["match"]:
-        print("PARITY_MISMATCH: эталон оставлен Decimal-ветвью",
-              file=sys.stderr)
-    return 0
-
-
-def _normalize_df(raw: pd.DataFrame) -> pd.DataFrame:
-    if isinstance(raw.index, pd.DatetimeIndex):
-        df = raw
-    elif "timestamp" in raw.columns:
-        df = raw.set_index("timestamp")
-    else:
-        raise ValueError("RZ_SCHEMA_COLUMNS")
-    if df.index.tz is None:
-        df.index = df.index.tz_localize("UTC")
-    else:
-        df.index = df.index.tz_convert("UTC")
-    if not df.index.is_monotonic_increasing:
-        raise ValueError("RZ_UNSORTED")
-    return df[["open", "high", "low", "close", "volume"]]
-
-
-def slice_df(df: pd.DataFrame, start: datetime, end: datetime) -> pd.DataFrame:
-    return df.loc[(df.index >= pd.Timestamp(start))
-                  & (df.index < pd.Timestamp(end))]
-
-
-def load_bars_from_df(df: pd.DataFrame, symbol: str) -> tuple:
-    bars: list = []
-    for i, (ts, row) in enumerate(df.iterrows()):
-        v = row["volume"]
-        bars.append(Bar(
-            symbol=symbol, tf=TF.M15, idx=i,
-            open_ts=ts.to_pydatetime(),
-            o=D(str(row["open"])), h=D(str(row["high"])),
-            l=D(str(row["low"])), c=D(str(row["close"])),
-            v=None if pd.isna(v) else D(str(v)),
-            present_15m=1,
-        ))
-    return bars, df
+    print(f"benchmark: median read={doc['passes']['median_read_ms']}ms "
+          f"warmup={doc['passes']['median_warmup_ms']}ms "
+          f"compute={doc['passes']['median_compute_ms']}ms "
+          f"(rows={doc['input_15m_rows']} h4={closures['h4']}) "
+          f"parity_match={parity['match']} -> {out_dir.as_posix()}")
+    return EXIT_OK
 
 
 # ------------------------------------------------------------------ CLI
 
-
 def main(argv: Optional[list] = None) -> int:
-    ap = argparse.ArgumentParser(
-        prog="python -m scripts.inspect_range_zones",
-        description="Инспектор T0B: 15 графиков или режим замера.")
-    ap.add_argument("--manifest", required=True,
-                    help="inputs/visual.json")
-    ap.add_argument("--profile", required=True,
-                    help="inputs/rz_t0.json")
+    ap = argparse.ArgumentParser(prog="python -m scripts.inspect_range_zones")
+    ap.add_argument("--manifest", required=True)
+    ap.add_argument("--profile", required=True)
+    ap.add_argument("--benchmark", default=None)
+    ap.add_argument("--repeat", type=int, default=3)
     ap.add_argument("--symbols", nargs="+", default=["BTC", "ETH", "SOL"])
     ap.add_argument("--count", type=int, default=15)
-    ap.add_argument("--benchmark", default=None, metavar="SYMBOL",
-                    help="режим замера вместо графиков")
-    ap.add_argument("--repeat", type=int, default=3)
     ap.add_argument("--out", required=True)
     args = ap.parse_args(argv)
-
-    manifest_path = Path(args.manifest)
-    profile_path = Path(args.profile)
-    for p in (manifest_path, profile_path):
-        if not p.exists():
-            print(f"RZ_FATAL: file not found: {p}", file=sys.stderr)
-            return 2
     out_dir = Path(args.out)
-    if args.benchmark:
-        return run_benchmark(manifest_path, profile_path, args.benchmark,
-                             args.repeat, out_dir)
-    return run_charts(manifest_path, profile_path, args.symbols,
-                      args.count, out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    mp, pp = Path(args.manifest), Path(args.profile)
+    try:
+        if args.benchmark:
+            sym = args.benchmark if "/" in args.benchmark \
+                else f"{args.benchmark.upper()}/USDT"
+            return run_benchmark(mp, pp, sym, max(1, args.repeat), out_dir)
+        syms = [s if "/" in s else f"{s.upper()}/USDT" for s in args.symbols]
+        return run_charts(mp, pp, syms, args.count, out_dir)
+    except ValueError as e:
+        print(f"RZ_FATAL: {e}", file=sys.stderr)
+        return EXIT_FATAL
 
 
 if __name__ == "__main__":

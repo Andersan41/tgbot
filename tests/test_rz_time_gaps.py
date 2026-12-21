@@ -220,6 +220,13 @@ def test_day_closes_without_last_slot():
     assert d1[0].present == 95
     assert d1[0].reset_in_bucket is False      # порог 16 не достигнут
     assert d1[0].quality == "PARTIAL"
+    # Закрытый хвост: последняя 15m потеряна, но корзина закрыта по
+    # календарной границе и несёт согласованный OHLCV по 95 слотам.
+    assert d1[0].o == D("100") and d1[0].h == D("101")
+    assert d1[0].l == D("99") and d1[0].c == D("100.5")
+    assert d1[0].v == D("950")                 # 95 · 10, без масштаба
+    assert d1[0].first_seen_open_utc == day
+    assert d1[0].last_seen_open_utc == day + timedelta(minutes=15 * 94)
     # Первый недопустимый для PARTIAL: 91 пропуск.
     st2 = rz.TimeGapsState(cfg=CFG)
     all2 = []
@@ -300,16 +307,20 @@ def test_incomplete_week_and_reset():
     assert all_c[0].quality in ("RESET", "PARTIAL", "MISSING")
 
 
-def test_unequal_duplicates_not_double_counted():
-    """Неравные дубликаты: повторное открытие слота не увеличивает
-    present дважды (иначе было бы 4 вместо 3)."""
+def test_duplicate_slot_is_noop_and_changed_duplicate_conflicts():
+    """A02 (2.1 п.1): точный повтор слота ничего не меняет, а действительно
+    изменённый дубль того же T — конфликт, блокирующий сегмент.
+
+    Прежний тест передавал один и тот же объект и не проверял ни неравный
+    дубль, ни идемпотентность («неравный» дубль был равен по факту)."""
     st = rz.TimeGapsState(cfg=CFG)
     start = rz.utc(2026, 1, 5, 0, 0)
-    # Дубликат: один и тот же слот подаётся дважды с одинаковым T.
     T1 = start + timedelta(minutes=15)
-    s = slot(start)
-    st.on_slot(T1, s)
-    st.on_slot(T1, s)                         # дубликат
+    r1 = st.on_slot(T1, slot(start))
+    # Повтор того же слота другим объектом с теми же значениями — no-op.
+    r2 = st.on_slot(T1, slot(start))
+    assert r2 == (r1[0], (), ())
+    assert st.run == r1[0]
     st.on_slot(start + timedelta(minutes=30), slot(start + timedelta(minutes=15)))
     st.on_slot(start + timedelta(minutes=45), slot(start + timedelta(minutes=30)))
     # Последняя 15m часа пропущена — час закрывается на границе.
@@ -317,6 +328,55 @@ def test_unequal_duplicates_not_double_counted():
     h1 = [c for c in closed if c.tf is rz.TF.H1]
     assert h1 and h1[0].present == 3          # не 4 (дубликат не в счёт)
     assert h1[0].gap_count == 0               # пропуск вне этой серии счёта
+    # Действительно изменённый дубль того же T: конфликт, состояние не тронуто.
+    st2 = rz.TimeGapsState(cfg=CFG)
+    st2.on_slot(T1, slot(start))
+    with pytest.raises(ValueError) as ei:
+        st2.on_slot(T1, slot(start, c="101"))
+    assert ei.value.args[0] == "RZ_SLOT_CONFLICT"
+    assert st2.run == 0                      # после конфликта состояние прежнее
+
+
+def test_repeat_missing_slot_does_not_advance_run():
+    """A02 (2.1 п.1): повтор пропуска не двигает серию — иначе 15 реальных
+    пропусков с повтором последнего дали бы сброс D1 раньше времени."""
+    st = rz.TimeGapsState(cfg=CFG)
+    start = rz.utc(2026, 1, 5, 0, 0)
+    for i in range(15):
+        T = start + timedelta(minutes=15 * (i + 1))
+        run, resets, _ = st.on_slot(T, None)
+        assert run == i + 1
+        assert rz.TF.D1 not in resets
+        # Точный повтор того же пропуска ничего не меняет.
+        assert st.on_slot(T, None) == (run, (), ())
+    assert st.run == 15
+    # 16-й пропуск — ровно один сброс D1; его повтор сброса не даёт.
+    T16 = start + timedelta(minutes=15 * 16)
+    run, resets, _ = st.on_slot(T16, None)
+    assert run == 16 and rz.TF.D1 in resets
+    assert st.on_slot(T16, None) == (16, (), ())
+
+
+def test_on_slot_rejects_off_grid_label():
+    """A02 (2.1 п.1): метка T вне сетки 15m отклоняется, не округляется."""
+    st = rz.TimeGapsState(cfg=CFG)
+    start = rz.utc(2026, 1, 5, 0, 0)
+    with pytest.raises(ValueError) as ei:
+        st.on_slot(start + timedelta(minutes=17), None)
+    assert ei.value.args[0] == "RZ_SLOT_TIME"
+    assert st.run == 0                      # состояние не изменено
+    # Слот, не заканчивающийся ровно в T, тоже отклоняется.
+    with pytest.raises(ValueError) as ei:
+        st.on_slot(start + timedelta(minutes=30),
+                   rz.Slot15(open_ts=start, o=D("100"), h=D("101"),
+                             l=D("99"), c=D("100.5"), v=D("10")))
+    assert ei.value.args[0] == "RZ_SLOT_TIME"
+    # Порядок курсора T: более раннее T после более позднего не принимается.
+    st.on_slot(start + timedelta(minutes=15), None)
+    st.on_slot(start + timedelta(minutes=30), None)
+    with pytest.raises(ValueError) as ei:
+        st.on_slot(start + timedelta(minutes=15), None)
+    assert ei.value.args[0] == "RZ_TIME_ORDER"
 
 
 def test_gaps_detection_windows_not_merged():
@@ -331,13 +391,246 @@ def test_gaps_detection_windows_not_merged():
                        day + timedelta(minutes=45))
     assert gaps[1] == (day + timedelta(minutes=90),
                        day + timedelta(minutes=105))
-    # Незакрытый хвост: пропуски до until включительно.
+    # Хвост закрывается на T: слот, открывающийся в T, ещё не завершён
+    # и в разрыв не попадает (A02, единая граница open<T; прежнее
+    # включительное ожидание (30m, 2h) относилось к слоту в T).
     gaps_tail = rz.detect_time_gaps(present[:2], rz.TF.D1,
                                     until=day + timedelta(minutes=15 * 7))
     assert gaps_tail == [(day + timedelta(minutes=30),
-                          day + timedelta(minutes=15 * 8))]
+                          day + timedelta(minutes=15 * 7))]
     # Пустой вход — без разрывов.
     assert rz.detect_time_gaps([], rz.TF.D1, until=day) == []
+
+
+def test_detect_time_gaps_exclusive_until_and_grid():
+    """A02 (2.1 п.1): граница open<T — слот в момент T ещё формируется;
+    метки вне сетки 15m отклоняются, а не округляются."""
+    day = rz.utc(2026, 1, 6, 0, 0)
+    # Слот, открывающийся в T, не считается пропуском (прежний код давал
+    # ложный разрыв (T, T+15m)).
+    assert rz.detect_time_gaps([day], rz.TF.D1,
+                               until=day + timedelta(minutes=15)) == []
+    # Хвост закрывается ровно на T включительно как конец интервала.
+    assert rz.detect_time_gaps([day], rz.TF.D1,
+                               until=day + timedelta(hours=2)) == [
+        (day + timedelta(minutes=15), day + timedelta(hours=2))]
+    # Метка T вне сетки — ошибка без округления.
+    with pytest.raises(ValueError) as ei:
+        rz.detect_time_gaps([day], rz.TF.D1,
+                            until=day + timedelta(minutes=17))
+    assert ei.value.args[0] == "RZ_SLOT_TIME"
+    # Метка слота вне сетки — ошибка без округления.
+    with pytest.raises(ValueError) as ei:
+        rz.detect_time_gaps([day + timedelta(minutes=17)], rz.TF.D1,
+                            until=day + timedelta(hours=1))
+    assert ei.value.args[0] == "RZ_SLOT_TIME"
+    # Нормальная сетка работает.
+    assert rz.detect_time_gaps([day, day + timedelta(minutes=15)],
+                               rz.TF.D1,
+                               until=day + timedelta(minutes=30)) == []
+
+
+def test_detect_time_gaps_truncated_start_not_gaps():
+    """A02 (2.1 п.2): обрезанная левая граница источника не превращается
+    в пропуски до первого наблюдённого слота — разрывы только внутри
+    проверенного интервала."""
+    day = rz.utc(2026, 1, 6, 0, 0)
+    # Наблюдение начинается в 13:00: 13:00, 13:15, 13:45 (13:30 потерян).
+    present = [day + timedelta(hours=13) + timedelta(minutes=15 * i)
+               for i in (0, 1, 3)]
+    gaps = rz.detect_time_gaps(present, rz.TF.D1,
+                               until=day + timedelta(hours=14))
+    assert gaps == [(day + timedelta(hours=13, minutes=30),
+                     day + timedelta(hours=13, minutes=45))]
+    # До 13:00 пропусков нет.
+    assert all(g[0] >= day + timedelta(hours=13) for g in gaps)
+
+
+def test_left_truncated_source_no_artificial_bucket():
+    """A02 (2.1 п.2): корзина, начавшаяся раньше первого наблюдения, —
+    обрезка источника, а не пропуски: искусственная корзина не выдаётся,
+    первая полная календарная область выдаётся целиком."""
+    st = rz.TimeGapsState(cfg=CFG)
+    start = rz.utc(2026, 1, 6, 13, 0)          # вторник, источник с 13:00
+    all_closed = []
+    for i in range(44):                        # слоты 13:00..23:45
+        T = start + timedelta(minutes=15 * (i + 1))
+        _, _, closed = st.on_slot(T, slot(start + timedelta(minutes=15 * i)))
+        all_closed.extend(closed)
+    # Обрезанный слева вторник не порождает дневной корзины.
+    assert not [c for c in all_closed if c.tf is rz.TF.D1]
+    # Час 13:00 начинается ровно с начала наблюдения — полная область.
+    h1_first = [c for c in all_closed if c.tf is rz.TF.H1
+                and c.start == rz.utc(2026, 1, 6, 13, 0)]
+    assert len(h1_first) == 1 and h1_first[0].present == 4
+    assert h1_first[0].quality == "FULL"
+    # Час 12:00 и H4 12:00 до начала наблюдения — искусственные, не выданы.
+    assert not [c for c in all_closed if c.tf is rz.TF.H1
+                and c.start == rz.utc(2026, 1, 6, 12, 0)]
+    assert not [c for c in all_closed if c.tf is rz.TF.H4
+                and c.start == rz.utc(2026, 1, 6, 12, 0)]
+    # Следующий полный день выдаётся целиком.
+    day2 = rz.utc(2026, 1, 7, 0, 0)
+    for i in range(96):
+        T = day2 + timedelta(minutes=15 * (i + 1))
+        _, _, closed = st.on_slot(T, slot(day2 + timedelta(minutes=15 * i)))
+        all_closed.extend(closed)
+    d1 = [c for c in all_closed if c.tf is rz.TF.D1]
+    assert len(d1) == 1 and d1[0].start == day2
+    assert d1[0].present == 96 and d1[0].quality == "FULL"
+
+
+def test_bucket_close_carries_full_ohlcv():
+    """A02 (2.1 п.2): закрытая корзина несёт O первого, max H, min L,
+    C последнего, ненормированную сумму V, число слотов, первую и
+    последнюю метки и качество — а не только счётчики."""
+    st = rz.TimeGapsState(cfg=CFG)
+    start = rz.utc(2026, 1, 5, 0, 0)
+    spec = [
+        ("90", "95", "88", "92", "10"),
+        ("92", "120", "91", "118", "20"),      # max H = 120
+        ("118", "119", "70", "115", "30"),     # min L = 70
+        ("115", "116", "97", "99", "40"),      # C последнего = 99
+    ]
+    closed = []
+    for i, (o, h, l, c, v) in enumerate(spec):
+        T = start + timedelta(minutes=15 * (i + 1))
+        s = rz.Slot15(open_ts=start + timedelta(minutes=15 * i),
+                      o=D(o), h=D(h), l=D(l), c=D(c), v=D(v))
+        _, _, cl = st.on_slot(T, s)
+        closed.extend(cl)
+    h1 = [b for b in closed if b.tf is rz.TF.H1]
+    assert len(h1) == 1
+    b = h1[0]
+    assert b.o == D("90") and b.h == D("120") and b.l == D("70")
+    assert b.c == D("99") and b.v == D("100")     # 10+20+30+40, без масштаба
+    assert b.present == 4
+    assert b.first_seen_open_utc == start
+    assert b.last_seen_open_utc == start + timedelta(minutes=45)
+    assert b.quality == "FULL" and b.reset_in_bucket is False
+
+    # Неизвестный объём одной свечи делает сумму неизвестной, а не нулём.
+    st2 = rz.TimeGapsState(cfg=CFG)
+    closed2 = []
+    for i in range(4):
+        T = start + timedelta(minutes=15 * (i + 1))
+        v = None if i == 2 else D("10")
+        s = rz.Slot15(open_ts=start + timedelta(minutes=15 * i),
+                      o=D("100"), h=D("101"), l=D("99"), c=D("100.5"), v=v)
+        _, _, cl = st2.on_slot(T, s)
+        closed2.extend(cl)
+    h1b = [b for b in closed2 if b.tf is rz.TF.H1]
+    assert len(h1b) == 1 and h1b[0].v is None
+    # Час без единого слота: OHLCV не выдумываются.
+    st3 = rz.TimeGapsState(cfg=CFG)
+    closed3 = []
+    for i in range(4):
+        T = start + timedelta(minutes=15 * (i + 1))
+        _, _, cl = st3.on_slot(T, None)
+        closed3.extend(cl)
+    h1c = [b for b in closed3 if b.tf is rz.TF.H1]
+    assert len(h1c) == 1 and h1c[0].present == 0
+    assert (h1c[0].o, h1c[0].h, h1c[0].l, h1c[0].c, h1c[0].v) == \
+        (None, None, None, None, None)
+
+
+@pytest.mark.parametrize("tf,present,quality", [
+    (rz.TF.D1, 96, "FULL"), (rz.TF.D1, 95, "PARTIAL"),
+    (rz.TF.D1, 92, "PARTIAL"), (rz.TF.D1, 91, "MISSING"),
+    (rz.TF.W1, 672, "FULL"), (rz.TF.W1, 671, "PARTIAL"),
+    (rz.TF.W1, 639, "PARTIAL"), (rz.TF.W1, 638, "MISSING"),
+])
+def test_quality_flags_96_95_92_91_and_672_671_639_638(tf, present,
+                                                        quality):
+    """A02 (3.1): признаки корзин на последнем допустимом и первом
+    недопустимом значении; без округления процента."""
+    assert rz.classify_bucket(tf, present, True, False, CFG) == quality
+    # Сброс приоритетнее процента.
+    assert rz.classify_bucket(tf, present, True, True, CFG) == "RESET"
+
+
+def test_day_quality_missing_scattered_without_reset():
+    """A02 (3.1): 91/96 без серии 16 — признак MISSING, а не RESET;
+    качество корзины читается из фактического закрытия."""
+    st = rz.TimeGapsState(cfg=CFG)
+    day = rz.utc(2026, 1, 6, 0, 0)
+    all_closed = []
+    for i in range(96):
+        T = day + timedelta(minutes=15 * (i + 1))
+        ok = i >= 5                          # 5 разбросанных пропусков
+        s = slot(day + timedelta(minutes=15 * i)) if ok else None
+        _, _, closed = st.on_slot(T, s)
+        all_closed.extend(closed)
+    d1 = [c for c in all_closed if c.tf is rz.TF.D1]
+    assert len(d1) == 1
+    assert d1[0].present == 91
+    assert d1[0].reset_in_bucket is False
+    assert d1[0].quality == "MISSING"
+
+
+def test_reset_thresholds_across_midnight():
+    """A02 (3.1): серия пропусков через границу суток — сброс D1 ровно на
+    16-м пропуске, W1 ровно на 96-м; 15 и 95 сброса не дают."""
+    st = rz.TimeGapsState(cfg=CFG)
+    start = rz.utc(2026, 1, 5, 0, 0)          # понедельник
+    d1_fires, w1_fires, closed_d1 = [], [], []
+    for i in range(192):                      # два полных дня
+        T = start + timedelta(minutes=15 * (i + 1))
+        ok = i < 81                           # 81 слот есть, дальше пропуски
+        s = slot(start + timedelta(minutes=15 * i)) if ok else None
+        run, resets, closed = st.on_slot(T, s)
+        if rz.TF.D1 in resets:
+            d1_fires.append(run)
+        if rz.TF.W1 in resets:
+            w1_fires.append(run)
+        closed_d1.extend(c for c in closed if c.tf is rz.TF.D1)
+    assert d1_fires == [16]                   # ровно один, на 16-м пропуске
+    assert w1_fires == [96]                   # ровно один, на 96-м пропуске
+    assert st.run == 96 + 15
+    # День 1 закрыт до 16-го пропуска: без сброса, 81/96 — MISSING.
+    day1 = [c for c in closed_d1 if c.start == start]
+    assert len(day1) == 1 and day1[0].present == 81
+    assert day1[0].reset_in_bucket is False
+    assert day1[0].quality == "MISSING"
+    # День 2 целиком пропущен и закрыт со сбросом, достигнутым через
+    # полночь.
+    day2 = [c for c in closed_d1 if c.start == start + timedelta(days=1)]
+    assert len(day2) == 1 and day2[0].present == 0
+    assert day2[0].reset_in_bucket is True
+    assert day2[0].quality == "RESET"
+
+
+def test_week_accumulates_directly_from_m15():
+    """A02 (2.1 п.2): неделя накапливается непосредственно из потока M15
+    (672/672) и закрывается с полным OHLCV."""
+    st = rz.TimeGapsState(cfg=CFG)
+    start = rz.utc(2026, 1, 5, 0, 0)          # понедельник
+    all_closed = []
+    for i in range(672):
+        T = start + timedelta(minutes=15 * (i + 1))
+        o, h, l, c = "100", "101", "99", "100.5"
+        if i == 0:
+            o, l = "95", "90"                 # O первого
+        if i == 100:
+            h = "150"                         # max H
+        if i == 200:
+            l = "80"                          # min L
+        if i == 671:
+            h, c = "125", "120"               # C последнего
+        s = rz.Slot15(open_ts=start + timedelta(minutes=15 * i),
+                      o=D(o), h=D(h), l=D(l), c=D(c), v=D("10"))
+        _, _, closed = st.on_slot(T, s)
+        all_closed.extend(closed)
+    w1 = [b for b in all_closed if b.tf is rz.TF.W1]
+    assert len(w1) == 1
+    b = w1[0]
+    assert b.start == start and b.end == start + timedelta(days=7)
+    assert b.present == 672 and b.quality == "FULL"
+    assert b.reset_in_bucket is False
+    assert b.o == D("95") and b.h == D("150") and b.l == D("80")
+    assert b.c == D("120") and b.v == D("6720")   # 672 · 10, без масштаба
+    assert b.first_seen_open_utc == start
+    assert b.last_seen_open_utc == start + timedelta(minutes=15 * 671)
 
 
 # ------------------------------------------------------------------- ATR
@@ -379,8 +672,17 @@ def test_warm_atr_warmup_boundary():
 
 
 def test_slot15_validation():
-    s = slot(rz.utc(2026, 1, 5, 0, 17))       # округляется до :15
-    assert s.open_ts.minute == 15
+    # A02 (2.1 п.1): метка вне сетки 15m отклоняется, а не округляется
+    # (прежний тест закреплял молчаливое округление 00:17 -> 00:15).
+    with pytest.raises(ValueError) as ei:
+        slot(rz.utc(2026, 1, 5, 0, 17))
+    assert ei.value.args[0] == "RZ_SLOT_TIME"
+    with pytest.raises(ValueError) as ei:
+        rz.Slot15(open_ts=rz.utc(2026, 1, 5, 0, 15, 1), o=D("100"),
+                  h=D("101"), l=D("99"), c=D("100.5"), v=D("10"))
+    assert ei.value.args[0] == "RZ_SLOT_TIME"
+    s = slot(rz.utc(2026, 1, 5, 0, 15))
+    assert s.open_ts == rz.utc(2026, 1, 5, 0, 15)
     with pytest.raises(ValueError) as ei:
         rz.Slot15(open_ts=rz.utc(2026, 1, 5, 0), o=D("101"), h=D("100"),
                   l=D("99"), c=D("100"))

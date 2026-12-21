@@ -287,3 +287,54 @@ def test_grid_consistent():
     assert rz.grid_consistent([D("0"), D("100.10")], D("0.05")) is False
     assert rz.grid_consistent([D("-1")], D("0.05")) is False
     assert rz.grid_consistent([D("100.05")], D("0")) is False
+
+
+# -------------------------------- B08: канонические ленты, Decimal эталон
+
+def test_tape_parity_exact_statuses_values_prices_ids_and_tamper():
+    """B08: сравнение лент — точное совпадение статусов, наличия значений
+    (None отдельно), округлённых цен и ID; подмена одного события ловится
+    и отвергает быстрый режим с возвратом к Decimal."""
+    import scripts.inspect_range_zones as iz
+    from market_structure.range_zones import record_id
+
+    def rec(i, status, price):
+        return {"event_id": record_id("ev", "tape", "BTC/USDT", str(i)),
+                "status": status, "price": price}
+
+    tape = [rec(1, "ACTIVE", "100.05"),
+            rec(2, "BLOCKED", None),
+            rec(3, "READY", "99.90")]
+    assert iz.tape_diff(tape, list(tape)) == []
+    ok = iz.parity_check(tape, list(tape))
+    assert ok["match"] is True and ok["reference"] == "decimal"
+    # подмена цены на один тик -> расхождение, быстрый режим отвергнут
+    bad = [dict(x) for x in tape]
+    bad[0]["price"] = "100.06"
+    res = iz.parity_check(tape, bad)
+    assert res["match"] is False
+    assert res["reference"] == "decimal" and res["fallback"] == "decimal"
+    # None против значения — различие наличия значения
+    bad2 = [dict(x) for x in tape]
+    bad2[1]["price"] = "0"
+    assert iz.parity_check(tape, bad2)["match"] is False
+    # разный статус и разный ID — тоже расхождение
+    bad3 = [dict(x) for x in tape]
+    bad3[2]["status"] = "READY "  # пробел не скрывается
+    assert iz.parity_check(tape, bad3)["match"] is False
+    bad4 = [dict(x) for x in tape]
+    bad4[2]["event_id"] = "x" * 64
+    assert iz.parity_check(tape, bad4)["match"] is False
+    # нет полного float64-прохода всей ленты — паритет не заявляется
+    ps = iz.parity_suite()
+    assert ps["reference"] == "decimal"
+    assert ps["float64_implemented"] is False
+    assert ps["match"] is None
+    # округлённые цены Decimal/float64: точное совпадение на контрольных
+    # значениях и отказ быстрого режима на несовместимом тике
+    e = D("100.05")
+    assert rz.zone_entry_f64(100.0, 101.0, 0.25, rz.Side.LONG) == \
+        float(rz.zone_entry(D("100"), D("101"), D("0.25"), rz.Side.LONG))
+    assert rz.grid_consistent([D("100.05")], D("0.05")) is True
+    assert abs(D(str(rz.zone_entry_f64(100.0, 101.0, 0.25,
+                                       rz.Side.SHORT))) - e) <= D("0.75")

@@ -55,11 +55,12 @@ def bar(idx, o, h, l, c, tf=rz.TF.H1):
     return rz.Bar(symbol="BTC/USDT", tf=tf, idx=idx,
                   open_ts=BASE + timedelta(hours=int(idx)),
                   o=D(str(o)), h=D(str(h)), l=D(str(l)), c=D(str(c)),
-                  v=D("10"), present_15m=4 if tf is rz.TF.H1 else 1)
+                  v=D("10"),
+                  present_15m=4 if tf is rz.TF.H1 else 16)
 
 
-def engine(cfg=CFG):
-    return rz.RangeEngine(cfg, symbol="BTC/USDT", tf=rz.TF.H1,
+def engine(cfg=CFG, tf=rz.TF.H1):
+    return rz.RangeEngine(cfg, symbol="BTC/USDT", tf=tf,
                           segment_id="seg", config_hash="h")
 
 
@@ -67,11 +68,12 @@ EPISODES = (rz.AnchorEpisode(t=5, extreme_idx=4, extreme_price=D("95"),
                              kind="fvg", fill=D("0.3")),)
 
 
-def to_active(eng, bos_idx=10):
+def to_active(eng, bos_idx=10, atr_prev=D("2")):
     """SEEK -> PENDING_STRETCH -> ACTIVE (левая граница 95, правая
-    дотягивается баром bos_idx+1)."""
+    дотягивается баром bos_idx+1). atr_prev замораживает A версии."""
     b = bar(bos_idx, "102", "110", "101.5", "109")
-    evs = eng.on_bos(b, "up", D("108"), "tgt1", EPISODES, atr_prev=D("2"))
+    evs = eng.on_bos(b, "up", D("108"), "tgt1", EPISODES,
+                     atr_prev=atr_prev)
     assert eng.state is rz.RangeState.PENDING_STRETCH
     b2 = bar(bos_idx + 1, "109", "112", "95", "111")
     evs += eng.on_bar(b2)
@@ -208,16 +210,17 @@ def test_stretch_deadline_last_allowed_and_first_forbidden():
 def test_wait_pivot_confirms_on_right_bars():
     """WAIT_PIVOT: до fractal_lr правых баров состояние сохраняется;
     подтверждение опоры переводит в PENDING_STRETCH, затем касание
-    опорного края активирует диапазон."""
-    cfg = rz.RangeZoneConfig(tick_size=TICK, stretch_ttl=4)
+    опорного края активирует диапазон. Опора завершается строго до b."""
+    cfg = rz.RangeZoneConfig(tick_size=TICK, stretch_ttl=4,
+                             fractal_lr=(3, 3))
     eng = engine(cfg)
-    ep = (rz.AnchorEpisode(t=10, extreme_idx=10, extreme_price=D("95"),
+    ep = (rz.AnchorEpisode(t=9, extreme_idx=9, extreme_price=D("95"),
                            kind="sweep", fill=D("0.4")),)
     eng.on_bos(bar(10, "102", "110", "101.5", "109"), "up", D("108"),
                "tgt1", ep, atr_prev=D("2"))
     assert eng.state is rz.RangeState.WAIT_PIVOT
     assert eng.expires_idx == 14
-    # Бар 11: правых баров ещё нет (нужен idx >= 10+2).
+    # Бар 11: правых баров ещё нет (нужен idx >= 9+3).
     evs = eng.on_bar(bar(11, "109", "113", "105", "112"))
     assert eng.state is rz.RangeState.WAIT_PIVOT
     assert evs == []
@@ -327,11 +330,13 @@ def test_gap_label_open_outside_close_inside():
 
 def test_deviating_reclaim_last_allowed_and_late():
     """reclaim_window: отклонение -> DEVIATING; возврат в срок ->
-    ACTIVE; возврат позже d+max_dev_bars -> SEEK; продолжение пробоя
-    позже срока -> INVALIDATED."""
+    ACTIVE; возврат позже d+max_dev_bars -> SEEK.
+
+    A=8 (to_active) даёт u=0.25*8=2 ровно на глубину эпизода e=2
+    (минимум 93 при D=95) — граница допустимости 0 < e <= u."""
     cfg = CFG_RECLAIM                           # max_dev_bars=2
     eng = engine(cfg)
-    to_active(eng)                              # dr_low=95
+    to_active(eng, atr_prev=D("8"))             # dr_low=95, A=8
     # Бар 20: закрытие ниже -> DEVIATING (start=20).
     evs = eng.on_bar(bar(20, "95", "95.5", "93", "94"))
     assert eng.state is rz.RangeState.DEVIATING
@@ -344,24 +349,29 @@ def test_deviating_reclaim_last_allowed_and_late():
     assert eng.state is rz.RangeState.ACTIVE
     assert any(e.kind == "RANGE_DEVIATION_RECLAIM" for e in evs)
     # Повторная девиация и несвоевременный возврат (первый недопустимый).
-    eng.on_bar(bar(30, "99", "99.5", "93", "94"))          # start=30
+    # После возврата экстремум эпизода поглощён: D=93 (минимум 93).
+    eng.on_bar(bar(30, "99", "99.5", "91.5", "92"))        # start=30
     assert eng.state is rz.RangeState.DEVIATING
-    eng.on_bar(bar(31, "94", "94.5", "93.5", "93.8"))
-    eng.on_bar(bar(32, "94", "94.5", "93.5", "93.8"))      # ==30+2, терпимо
+    eng.on_bar(bar(31, "92", "92.5", "91.8", "92.2"))
+    # Закрытие в полосе буфера (92.6..93) гасит серию, но не возврат:
+    # подтверждения нет, срок ещё открыт.
+    eng.on_bar(bar(32, "92.2", "92.95", "92.1", "92.8"))   # ==30+2, полоса
     assert eng.state is rz.RangeState.DEVIATING
-    evs = eng.on_bar(bar(33, "94", "100", "93.9", "99"))   # поздний возврат
+    evs = eng.on_bar(bar(33, "92.8", "100", "92.7", "99")) # поздний возврат
     assert eng.state is rz.RangeState.SEEK
     assert any(e.kind == "DEV_EXPIRED" for e in evs)
 
 
 def test_deviating_break_after_deadline_invalidates():
+    """Серия закрытий строго за буфером подтверждает пробой сама по себе:
+    третий выход (бар 23) даёт INVALIDATED независимо от срока."""
     cfg = CFG_RECLAIM
     eng = engine(cfg)
     to_active(eng)
     eng.on_bar(bar(20, "95", "95.5", "93", "94"))          # start=20
     assert eng.state is rz.RangeState.DEVIATING
     eng.on_bar(bar(21, "94", "94.5", "93.5", "93.8"))
-    # Бар 23 (>20+2) с закрытием ниже — подтверждённый пробой.
+    # Бар 23 (>20+2) с закрытием ниже — подтверждённый пробой серией.
     evs = eng.on_bar(bar(23, "93.8", "94", "92", "92.5"))
     assert eng.state is rz.RangeState.INVALIDATED
     assert any(e.kind == "RANGE_INVALIDATED" for e in evs)
@@ -370,7 +380,175 @@ def test_deviating_break_after_deadline_invalidates():
 def test_deviation_short_mirror():
     cfg = CFG_RECLAIM
     eng = engine(cfg)
-    # SHORT-диапазон: [101, 115].
+    # SHORT-диапазон: [101, 115], A=4 -> u=1, v=0.2.
+    eng.on_bos(bar(10, "108", "108.5", "101", "102"), "down", D("104"),
+               "tgt1",
+               (rz.AnchorEpisode(t=5, extreme_idx=4,
+                                 extreme_price=D("115"), kind="fvg",
+                                 fill=D("0.3")),),
+               atr_prev=D("4"))
+    eng.on_bar(bar(11, "102", "115", "101", "103"))
+    assert eng.state is rz.RangeState.ACTIVE
+    # Закрытие выше dr_high -> DEVIATING; экстремум 116 даёт e=1=u.
+    eng.on_bar(bar(20, "115", "116", "114", "116"))
+    assert eng.state is rz.RangeState.DEVIATING
+    # Возврат в срок -> ACTIVE (граница допустимости 0 < e <= u).
+    evs = eng.on_bar(bar(21, "116", "116", "112", "113"))
+    assert eng.state is rz.RangeState.ACTIVE
+    assert any(e.kind == "RANGE_DEVIATION_RECLAIM" for e in evs)
+    # Поздний возврат -> SEEK. Серия гаснет неза-сериями: равенство
+    # 116.2 == U+v и полоса буфера не подтверждают пробой.
+    eng.on_bar(bar(30, "116", "116.4", "115.9", "116.3"))   # start=30
+    assert eng.state is rz.RangeState.DEVIATING
+    eng.on_bar(bar(31, "116.3", "116.4", "116.15", "116.2"))  # равенство
+    eng.on_bar(bar(32, "116.2", "116.3", "116.05", "116.1"))  # полоса
+    assert eng.state is rz.RangeState.DEVIATING
+    evs = eng.on_bar(bar(33, "116", "116.5", "112", "113"))
+    assert eng.state is rz.RangeState.SEEK
+    assert any(e.kind == "DEV_EXPIRED" for e in evs)
+
+
+# ------------------------------------- A06: контрольная последовательность №2
+
+def _ctrl2_resistance():
+    """Сопротивление [104,106]: A=1.2 -> u=0.6 (max_dev_atr=0.5),
+    v=0.24 (break_buf_atr=0.20). В адд. заявлено v=0.2; закрытия
+    106.3/106.4/106.2/106.5 ведут себя одинаково при 0.24: 106.2 ниже
+    106.24 прерывает серию так же, как равенство 106.2 == 106.2 при
+    v=0.2 (проверяется ниже)."""
+    cfg = rz.RangeZoneConfig(tick_size=TICK, dr_break_mode="reclaim_window",
+                             max_dev_bars=2, max_dev_atr=D("0.5"),
+                             break_buf_atr=D("0.20"))
+    eng = engine(cfg)
+    ep = (rz.AnchorEpisode(t=5, extreme_idx=4, extreme_price=D("106"),
+                           kind="fvg", fill=D("0.3")),)
+    eng.on_bos(bar(10, "106", "106.5", "103.5", "104"), "down", D("105"),
+               "tgt1", ep, atr_prev=D("1.2"))
+    eng.on_bar(bar(11, "105", "106", "104", "105.5"))
+    assert eng.state is rz.RangeState.ACTIVE
+    assert eng.dr_low == D("104") and eng.dr_high == D("106")
+    return eng
+
+
+def test_control2_reclaim_on_third_bar_absorbs_extreme():
+    """Контроль №2: серия 106.3, 106.4 (максимум 106.5), 105.9 даёт
+    возврат на третьем баре; поглощается экстремум эпизода (U=106.5,
+    M=105.25). Обратный контакт не раньше следующего бара: на баре
+    возврата только reclaim."""
+    eng = _ctrl2_resistance()
+    v0 = eng.version
+    evs = eng.on_bar(bar(20, "106.1", "106.3", "106.0", "106.3"))
+    assert eng.state is rz.RangeState.DEVIATING       # ещё не подтверждён
+    assert any(e.kind == "DEVIATING" and e.detail == "close_above"
+               for e in evs)
+    evs = eng.on_bar(bar(21, "106.3", "106.5", "106.2", "106.4"))
+    assert eng.state is rz.RangeState.DEVIATING       # серия из двух — нет
+    evs = eng.on_bar(bar(22, "106.4", "106.45", "105.85", "105.9"))
+    assert eng.state is rz.RangeState.ACTIVE
+    assert [e.kind for e in evs] == ["RANGE_DEVIATION_RECLAIM"]
+    assert eng.dr_high == D("106.5") and eng.dr_low == D("104")
+    assert eng.eq == D("105.25")
+    assert eng.version == v0 + 2                     # выход + возврат
+    # Обратный контакт не раньше следующего бара: касание края даёт
+    # первое событие только со следующего бара.
+    evs = eng.on_bar(bar(23, "105.9", "106.6", "105.8", "106.2"))
+    assert eng.state is rz.RangeState.ACTIVE
+    assert any(e.kind == "WICK_EXPANSION" for e in evs)
+
+
+def test_control2_confirmed_break_only_on_third():
+    """Контроль №2: серия 106.3, 106.4, 106.5 подтверждает пробой
+    только на третьем баре (приоритет подтверждённой серии)."""
+    eng = _ctrl2_resistance()
+    evs = eng.on_bar(bar(20, "106.1", "106.3", "106.0", "106.3"))
+    assert eng.state is rz.RangeState.DEVIATING
+    evs = eng.on_bar(bar(21, "106.3", "106.5", "106.2", "106.4"))
+    assert eng.state is rz.RangeState.DEVIATING
+    assert not any(e.kind in ("RANGE_INVALIDATED", "COMPLETED")
+                   for e in evs)
+    evs = eng.on_bar(bar(22, "106.4", "106.6", "106.3", "106.5"))
+    assert eng.state is rz.RangeState.INVALIDATED    # против гипотезы
+    assert any(e.kind == "RANGE_INVALIDATED" and e.detail == "dev_break"
+               for e in evs)
+    assert not any(e.kind in ("COMPLETED", "RANGE_DEVIATION_RECLAIM")
+                   for e in evs)
+
+
+def test_control2_equality_interrupts_series():
+    """Контроль №2: равенство 106.2 прерывает серию — после него нужно
+    снова три выхода, а не один."""
+    eng = _ctrl2_resistance()
+    eng.on_bar(bar(20, "106.1", "106.3", "106.0", "106.3"))     # серия 1
+    evs = eng.on_bar(bar(21, "106.3", "106.35", "106.15", "106.2"))
+    assert eng.state is rz.RangeState.DEVIATING       # 106.2 гасит серию
+    eng.on_bar(bar(22, "106.3", "106.45", "106.2", "106.4"))     # снова 1
+    evs = eng.on_bar(bar(23, "106.4", "106.55", "106.3", "106.5"))
+    assert eng.state is rz.RangeState.DEVIATING       # только 2 — нет
+    assert not any(e.kind == "RANGE_INVALIDATED" for e in evs)
+    evs = eng.on_bar(bar(24, "106.5", "106.7", "106.45", "106.6"))
+    assert eng.state is rz.RangeState.INVALIDATED     # третий после сброса
+    assert any(e.kind == "RANGE_INVALIDATED" for e in evs)
+
+
+def test_control2_too_deep_return_and_opposite_pass():
+    """Контроль №2 (A06): возврат глубже замороженного u=0.6 отменяет
+    гипотезу; проход через весь DR за противоположную сторону — тоже."""
+    # e = 106.7-106 = 0.7 > u=0.6 -> возврат недопустим.
+    eng = _ctrl2_resistance()
+    eng.on_bar(bar(20, "106.1", "106.7", "106.0", "106.3"))
+    eng.on_bar(bar(21, "106.3", "106.5", "106.2", "106.4"))
+    evs = eng.on_bar(bar(22, "106.4", "106.45", "105.85", "105.9"))
+    assert eng.state is rz.RangeState.SEEK
+    assert any(e.kind == "DEV_CANCEL" and e.detail == "too_deep"
+               for e in evs)
+    assert not any(e.kind == "RANGE_DEVIATION_RECLAIM" for e in evs)
+    # Проход возвратом через весь DR ниже 104 -> отмена без сделки.
+    eng2 = _ctrl2_resistance()
+    eng2.on_bar(bar(20, "106.1", "106.3", "106.0", "106.3"))
+    evs = eng2.on_bar(bar(21, "106.4", "106.5", "103.75", "103.8"))
+    assert eng2.state is rz.RangeState.SEEK
+    assert any(e.kind == "DEV_CANCEL" and e.detail == "through_dr"
+               for e in evs)
+    assert not any(e.kind in ("RANGE_DEVIATION_RECLAIM", "RANGE_INVALIDATED",
+                              "COMPLETED") for e in evs)
+
+
+def test_control2_equality_at_edge_is_not_return():
+    """Контроль №2 (A06): закрытие ровно на крае возврата уровень не
+    пересекает — это не возврат; возврат возможен строгим пересечением."""
+    eng = _ctrl2_resistance()
+    eng.on_bar(bar(20, "106.1", "106.3", "106.0", "106.3"))
+    evs = eng.on_bar(bar(21, "106.3", "106.35", "105.99", "106"))
+    assert eng.state is rz.RangeState.DEVIATING       # C == U: не возврат
+    assert not any(e.kind == "RANGE_DEVIATION_RECLAIM" for e in evs)
+    evs = eng.on_bar(bar(22, "106", "106.1", "105.9", "105.9"))
+    assert eng.state is rz.RangeState.ACTIVE          # строго ниже U
+    assert any(e.kind == "RANGE_DEVIATION_RECLAIM" for e in evs)
+
+
+def test_with_direction_series_completes():
+    """A06 (3.3): выход по направлению в reclaim_window завершается только
+    подтверждённой серией — COMPLETED на третьем баре, не раньше."""
+    eng = engine(CFG_RECLAIM)                         # LONG [95,112], A=2
+    to_active(eng)
+    evs = eng.on_bar(bar(20, "111", "113", "110.5", "113"))
+    assert eng.state is rz.RangeState.DEVIATING       # C>U по направлению
+    assert any(e.kind == "DEVIATING" and e.detail == "close_above"
+               for e in evs)
+    evs = eng.on_bar(bar(21, "113", "113.5", "112.5", "113.2"))
+    assert eng.state is rz.RangeState.DEVIATING
+    evs = eng.on_bar(bar(22, "113.2", "113.6", "113", "113.5"))
+    assert eng.state is rz.RangeState.COMPLETED
+    assert any(e.kind == "COMPLETED" and e.detail == "dev_break"
+               for e in evs)
+    assert not any(e.kind == "RANGE_INVALIDATED" for e in evs)
+
+
+# ------------------------------------------------ A07: каскад WAIT_PARENT
+
+def _short_active():
+    """SHORT-диапазон [101,115] в immediate-режиме."""
+    eng = engine()
     eng.on_bos(bar(10, "108", "108.5", "101", "102"), "down", D("104"),
                "tgt1",
                (rz.AnchorEpisode(t=5, extreme_idx=4,
@@ -379,22 +557,168 @@ def test_deviation_short_mirror():
                atr_prev=D("2"))
     eng.on_bar(bar(11, "102", "115", "101", "103"))
     assert eng.state is rz.RangeState.ACTIVE
-    # Закрытие выше dr_high -> DEVIATING.
-    eng.on_bar(bar(20, "115", "117", "114", "116"))
-    assert eng.state is rz.RangeState.DEVIATING
-    # Возврат в срок -> ACTIVE.
-    evs = eng.on_bar(bar(21, "116", "116.5", "112", "113"))
-    assert eng.state is rz.RangeState.ACTIVE
-    assert any(e.kind == "RANGE_DEVIATION_RECLAIM" for e in evs)
-    # Поздний возврат -> SEEK.
-    eng.on_bar(bar(30, "113", "117", "112", "116"))
-    assert eng.state is rz.RangeState.DEVIATING
-    for i in (31, 32):
-        eng.on_bar(bar(i, "116", "117", "115.5", "116.5"))
-    assert eng.state is rz.RangeState.DEVIATING
-    evs = eng.on_bar(bar(33, "116", "116.5", "112", "113"))
+    return eng
+
+
+def test_wait_parent_break_once_snapshot_and_silence():
+    """A07 (3.3): слом при живом родителе по escalate_x_plus_1 — ровно
+    одно событие слома, снимок сломанной версии и WAIT_PARENT; дальше
+    ожидание молчит без повторной инвалидизации."""
+    eng = engine()
+    to_active(eng)                                 # LONG [95,112]
+    eng.note_parent(("d1", "parent-1"), lost=False)
+    v = eng.version
+    rid = eng.range_id
+    evs = eng.on_bar(bar(20, "95", "95.5", "94", "94.5"))   # C < D
+    assert eng.state is rz.RangeState.WAIT_PARENT
+    inv = [e for e in evs if e.kind == "RANGE_INVALIDATED"]
+    assert len(inv) == 1 and inv[0].detail == "close_below"
+    assert eng.version == v + 1
+    snap = eng.parent_snapshot
+    assert snap is not None
+    assert snap["state"] is rz.RangeState.INVALIDATED
+    assert snap["range_id"] == rid
+    assert snap["side"] is rz.Side.LONG
+    assert snap["dr_low"] == D("95") and snap["dr_high"] == D("112")
+    assert snap["version"] == v + 1 and snap["break_idx"] == 20
+    # Повторные бары за краем не дают дубля слома и не меняют снимок.
+    for k in range(21, 24):
+        assert eng.on_bar(bar(k, "94.5", "95", "93", "93.5")) == []
+    assert eng.state is rz.RangeState.WAIT_PARENT
+    assert eng.parent_snapshot == snap
+    assert eng.version == v + 1
+
+
+def test_terminal_silent_and_wait_parent_needs_live_parent():
+    """A07: без родителя/при политике flip слом даёт INVALIDATED, и
+    терминальное состояние молчит — повторная инвалидизация ничего не
+    доказывает."""
+    # Без родителя: обычная инвалидация и молчание терминала.
+    eng = engine()
+    to_active(eng)
+    evs = eng.on_bar(bar(20, "95", "95.5", "94", "94.5"))
+    assert eng.state is rz.RangeState.INVALIDATED
+    assert any(e.kind == "RANGE_INVALIDATED" for e in evs)
+    assert eng.on_bar(bar(21, "94.5", "95", "93", "93.5")) == []
+    assert eng.state is rz.RangeState.INVALIDATED
+    assert eng.parent_snapshot is None
+    # Политика flip не включает эскалацию.
+    cfg = rz.RangeZoneConfig(tick_size=TICK, invalidation_policy="flip")
+    eng2 = engine(cfg)
+    to_active(eng2)
+    eng2.note_parent(("d1", "p"), lost=False)
+    eng2.on_bar(bar(20, "95", "95.5", "94", "94.5"))
+    assert eng2.state is rz.RangeState.INVALIDATED
+    assert eng2.parent_snapshot is None
+    # Потерянный родитель — тоже без эскалации.
+    eng3 = engine()
+    to_active(eng3)
+    eng3.note_parent(("d1", "p"), lost=False)
+    eng3.note_parent(None, lost=True)
+    eng3.on_bar(bar(20, "95", "95.5", "94", "94.5"))
+    assert eng3.state is rz.RangeState.INVALIDATED
+    assert eng3.parent_snapshot is None
+
+
+def test_wait_parent_bos_ignored_until_new_contact():
+    """A07: в WAIT_PARENT новый BOS игнорируется (цель не потребляется)
+    до закрытого контакта; после контакта BOS даёт новый ID и только
+    PENDING/WAIT — тест строго на последующих барах."""
+    eng = engine()
+    to_active(eng)
+    rid = eng.range_id
+    eng.note_parent(("d1", "parent-1"), lost=False)
+    eng.on_bar(bar(20, "95", "95.5", "94", "94.5"))
+    assert eng.state is rz.RangeState.WAIT_PARENT
+    # BOS без контакта игнорируется и цель не потребляется.
+    b_bos = bar(21, "91.5", "92.5", "90", "91")
+    ep = (rz.AnchorEpisode(t=15, extreme_idx=14, extreme_price=D("93"),
+                           kind="sweep", fill=D("0.3")),)
+    evs = eng.on_bos(b_bos, "down", D("92"), "tgt2", ep, atr_prev=D("2"))
+    assert evs == [] and eng.state is rz.RangeState.WAIT_PARENT
+    # Неверный контакт (чужая половина D1) не открывает допуск.
+    assert eng.note_parent_contact(at_idx=21, price=D("97"),
+                                   parent_low=D("90"),
+                                   parent_high=D("100")) is False
+    evs = eng.on_bos(b_bos, "down", D("92"), "tgt2", ep, atr_prev=D("2"))
+    assert evs == [] and eng.state is rz.RangeState.WAIT_PARENT
+    # Закрытый свежий контакт в нижней половине D1 (price 94 <= mid 95).
+    assert eng.note_parent_contact(at_idx=21, price=D("94"),
+                                   parent_low=D("90"),
+                                   parent_high=D("100")) is True
+    evs = eng.on_bos(b_bos, "down", D("92"), "tgt2", ep, atr_prev=D("2"))
+    assert eng.state in (rz.RangeState.PENDING_STRETCH,
+                         rz.RangeState.WAIT_PIVOT)     # только последующий тест
+    assert eng.range_id != rid                       # новый ID
+    assert eng.parent_snapshot is not None           # снимок сломанной версии
+
+
+def test_note_parent_contact_half_and_freshness():
+    """A07: контакт принимается только в нужной половине родителя и по
+    правилу свежести (fresh_only — позже слома; active_known — прежний с
+    доказанным временем)."""
+    # LONG: нижняя половина D1 [90,100], mid=95.
+    def long_waiting(cfg=None):
+        eng = engine(cfg) if cfg is not None else engine()
+        to_active(eng)
+        eng.note_parent(("d1", "p"), lost=False)
+        eng.on_bar(bar(20, "95", "95.5", "94", "94.5"))
+        assert eng.state is rz.RangeState.WAIT_PARENT
+        return eng
+
+    eng = long_waiting()
+    # fresh_only: контакт на баре слома или раньше не считается свежим.
+    assert eng.note_parent_contact(at_idx=20, price=D("94"),
+                                   parent_low=D("90"),
+                                   parent_high=D("100")) is False
+    assert eng.note_parent_contact(at_idx=19, price=D("94"),
+                                   parent_low=D("90"),
+                                   parent_high=D("100")) is False
+    # Полнота параметров и границы родителя.
+    assert eng.note_parent_contact(at_idx=21, price=None,
+                                   parent_low=D("90"),
+                                   parent_high=D("100")) is False
+    assert eng.note_parent_contact(at_idx=21, price=D("89"),
+                                   parent_low=D("90"),
+                                   parent_high=D("100")) is False
+    # Середина половины включается (price == mid).
+    assert eng.note_parent_contact(at_idx=21, price=D("95"),
+                                   parent_low=D("90"),
+                                   parent_high=D("100")) is True
+    # active_known: прежний контакт с доказанным временем допустим.
+    cfg = rz.RangeZoneConfig(tick_size=TICK, parent_contact="active_known")
+    eng2 = long_waiting(cfg)
+    assert eng2.note_parent_contact(at_idx=5, price=D("94"),
+                                    parent_low=D("90"),
+                                    parent_high=D("100")) is True
+    # SHORT: верхняя половина.
+    eng3 = _short_active()
+    eng3.note_parent(("d1", "p"), lost=False)
+    eng3.on_bar(bar(20, "114", "116", "113", "115.5"))
+    assert eng3.state is rz.RangeState.WAIT_PARENT
+    assert eng3.note_parent_contact(at_idx=21, price=D("94"),
+                                    parent_low=D("90"),
+                                    parent_high=D("100")) is False
+    assert eng3.note_parent_contact(at_idx=21, price=D("96"),
+                                    parent_low=D("90"),
+                                    parent_high=D("100")) is True
+
+
+def test_wait_parent_without_parent_waits_and_loss_seeks():
+    """A07 (3.3): без пригодного родителя ждём; lost=True возвращает в
+    SEEK."""
+    eng = engine()
+    to_active(eng)
+    eng.note_parent(("d1", "p"), lost=False)
+    eng.on_bar(bar(20, "95", "95.5", "94", "94.5"))
+    assert eng.state is rz.RangeState.WAIT_PARENT
+    # Родителя нет, но потеря не заявлена — продолжаем ждать молча.
+    eng.note_parent(None, lost=False)
+    assert eng.on_bar(bar(21, "94.5", "95", "93.5", "94")) == []
+    assert eng.state is rz.RangeState.WAIT_PARENT
+    # Потеря родителя -> SEEK.
+    eng.note_parent(None, lost=True)
     assert eng.state is rz.RangeState.SEEK
-    assert any(e.kind == "DEV_EXPIRED" for e in evs)
 
 
 # ------------------------------------------------------- терминальные фазы
@@ -420,13 +744,610 @@ def test_invalidated_terminal_and_rearm_by_bos():
     assert eng.version >= v
 
 
+# ------------------------------------------------------------ A03: опора
+
+def test_target_consumed_once_in_every_state():
+    """A03 (3.3): подтверждённая цель потребляется один раз во всех
+    состояниях — повтор tgt1 в SEEK/COMPLETED не переиспользуется."""
+    cfg = rz.RangeZoneConfig(tick_size=TICK, cycle_bos_count=2)
+    eng = engine(cfg)
+    b1 = bar(10, "102", "110", "101.5", "109")
+    evs = eng.on_bos(b1, "up", D("108"), "tgt1", EPISODES, atr_prev=D("2"))
+    # Первый BOS цикла: tgt1 подтверждена и потреблена, диапазон не создан.
+    assert eng.state is rz.RangeState.SEEK
+    assert "tgt1" in eng._consumed_targets
+    # Повтор той же цели в SEEK: ни событий, ни засчёта цикла.
+    evs2 = eng.on_bos(b1, "up", D("108"), "tgt1", EPISODES, atr_prev=D("2"))
+    assert evs2 == [] and eng.state is rz.RangeState.SEEK
+    # Новая цель продолжает серию: tgt2 доводит цикл до двух.
+    b2 = bar(11, "109", "112", "108", "111")
+    evs3 = eng.on_bos(b2, "up", D("108"), "tgt2", EPISODES, atr_prev=D("2"))
+    assert eng.state is rz.RangeState.PENDING_STRETCH
+    assert any(e.kind == "ANCHOR" for e in evs3)
+    # В COMPLETED та же цель тоже не переиспользуется.
+    eng2 = engine()
+    eng2.on_bos(bar(10, "102", "110", "101.5", "109"), "up", D("108"),
+                "tgt1", EPISODES, atr_prev=D("2"))
+    eng2.complete(bar(11, "109", "112", "105", "111"))
+    assert eng2.state is rz.RangeState.COMPLETED
+    evs4 = eng2.on_bos(bar(12, "111", "114", "110", "113"), "up", D("108"),
+                       "tgt1", EPISODES, atr_prev=D("2"))
+    assert evs4 == [] and eng2.state is rz.RangeState.COMPLETED
+
+
+def test_anchor_return_strictly_before_bos():
+    """A03 (3.3): опорный эпизод завершается строго до b — возврат t=b не
+    выбирается и как любой тест до BOS включительно исключает запасную
+    ветвь."""
+    eng = engine()
+    ep_at_b = (rz.AnchorEpisode(t=10, extreme_idx=9, extreme_price=D("95"),
+                                kind="fvg", fill=D("0.5")),)
+    evs = eng.on_bos(bar(10, "102", "110", "101.5", "109"), "up", D("108"),
+                     "tgt1", ep_at_b, atr_prev=D("2"))
+    # t == b: не опора; тест до BOS включительно блокирует first_fvg.
+    assert eng.state is rz.RangeState.PENDING_STRETCH
+    assert any("no_anchor" in (e.detail or "") for e in evs)
+    # Строго до b (t=9) — опора выбирается и даёт границу.
+    eng2 = engine()
+    ep_before = (rz.AnchorEpisode(t=9, extreme_idx=8, extreme_price=D("95"),
+                                  kind="fvg", fill=D("0.5")),)
+    evs2 = eng2.on_bos(bar(10, "102", "110", "101.5", "109"), "up", D("108"),
+                       "tgt1", ep_before, atr_prev=D("2"))
+    assert any(e.kind == "ANCHOR" for e in evs2)
+    assert eng2.dr_low == D("95")
+
+
+def test_extreme_selector_side_is_respected():
+    """A03 (3.3): extreme выбирает самый низкий минимум LONG и самый
+    высокий максимум SHORT — раньше стороны были перепутаны."""
+    cfg = rz.RangeZoneConfig(tick_size=TICK, test_selector="extreme")
+    eng = engine(cfg)
+    eps = (
+        rz.AnchorEpisode(t=6, extreme_idx=5, extreme_price=D("97"),
+                         kind="contact", fill=D("0.5")),
+        rz.AnchorEpisode(t=4, extreme_idx=3, extreme_price=D("93"),
+                         kind="contact", fill=D("0.5")),
+        rz.AnchorEpisode(t=5, extreme_idx=4, extreme_price=D("95"),
+                         kind="contact", fill=D("0.5")),
+    )
+    eng.on_bos(bar(10, "102", "110", "101.5", "109"), "up", D("108"),
+               "tgt1", eps, atr_prev=D("2"))
+    assert eng.dr_low == D("93")              # самый низкий минимум LONG
+    # Зеркально: SHORT берёт самый высокий максимум.
+    eng2 = engine(cfg)
+    eps2 = (
+        rz.AnchorEpisode(t=6, extreme_idx=5, extreme_price=D("113"),
+                         kind="contact", fill=D("0.5")),
+        rz.AnchorEpisode(t=4, extreme_idx=3, extreme_price=D("117"),
+                         kind="contact", fill=D("0.5")),
+        rz.AnchorEpisode(t=5, extreme_idx=4, extreme_price=D("115"),
+                         kind="contact", fill=D("0.5")),
+    )
+    eng2.on_bos(bar(10, "108", "108.5", "101", "102"), "down", D("104"),
+                "tgt1", eps2, atr_prev=D("2"))
+    assert eng2.dr_high == D("117")           # самый высокий максимум SHORT
+
+
+def test_extreme_tie_and_default_selector_order():
+    """A03 (3.3): равный экстремум в extreme решает extreme_tie (по
+    умолчанию поздний бар), затем ID; базовое правило — самый поздний t,
+    затем поздний бар экстремума, затем минимальный ID."""
+    cfg = rz.RangeZoneConfig(tick_size=TICK, test_selector="extreme")
+    eps = (
+        rz.AnchorEpisode(t=4, extreme_idx=3, extreme_price=D("95"),
+                         kind="fvg", fill=D("0.5"), object_id="p1"),
+        rz.AnchorEpisode(t=6, extreme_idx=5, extreme_price=D("95"),
+                         kind="fvg", fill=D("0.5"), object_id="p2"),
+    )
+    eng = engine(cfg)                              # extreme_tie="last"
+    eng.on_bos(bar(10, "102", "110", "101.5", "109"), "up", D("108"),
+               "tgt1", eps, atr_prev=D("2"))
+    assert eng.dr_low == D("95") and eng.low_idx == 5   # поздний бар
+    cfg_first = rz.RangeZoneConfig(tick_size=TICK, test_selector="extreme",
+                                   extreme_tie="first")
+    eng2 = engine(cfg_first)
+    eng2.on_bos(bar(10, "102", "110", "101.5", "109"), "up", D("108"),
+                "tgt1", eps, atr_prev=D("2"))
+    assert eng2.low_idx == 3                            # ранний бар
+    # Базовое правило: три опоры — поздний t побеждает низкую цену;
+    # равные t и extreme_idx решает минимальный канонический ID.
+    eps3 = (
+        rz.AnchorEpisode(t=4, extreme_idx=3, extreme_price=D("90"),
+                         kind="fvg", fill=D("0.5"), object_id="p0"),
+        rz.AnchorEpisode(t=5, extreme_idx=4, extreme_price=D("94"),
+                         kind="fvg", fill=D("0.5"), object_id="p2"),
+        rz.AnchorEpisode(t=5, extreme_idx=4, extreme_price=D("93"),
+                         kind="fvg", fill=D("0.5"), object_id="p1"),
+    )
+    eng3 = engine()
+    eng3.on_bos(bar(10, "102", "110", "101.5", "109"), "up", D("108"),
+                "tgt1", eps3, atr_prev=D("2"))
+    assert eng3.dr_low == D("93")                  # t=5, id "p1" < "p2"
+    # Поздний бар экстремума при равном t.
+    eps4 = (
+        rz.AnchorEpisode(t=5, extreme_idx=4, extreme_price=D("93"),
+                         kind="fvg", fill=D("0.5"), object_id="p1"),
+        rz.AnchorEpisode(t=5, extreme_idx=6, extreme_price=D("96"),
+                         kind="fvg", fill=D("0.5"), object_id="p9"),
+    )
+    eng4 = engine()
+    eng4.on_bos(bar(10, "102", "110", "101.5", "109"), "up", D("108"),
+                "tgt1", eps4, atr_prev=D("2"))
+    assert eng4.dr_low == D("96")
+
+
+def test_strongest_first_compares_strength_not_last():
+    """A03 (3.3): strongest_first сравнивает движение от экстремума в
+    единицах ATR, пустое окно (strength=None) пропускает, равная сила
+    выбирает ранний эпизод. Раньше селектор сводился к последней опоре."""
+    cfg = rz.RangeZoneConfig(tick_size=TICK, test_selector="strongest_first")
+    eng = engine(cfg)
+    eps = (
+        rz.AnchorEpisode(t=4, extreme_idx=3, extreme_price=D("95"),
+                         kind="fvg", fill=D("0.5"), strength=D("1.5")),
+        rz.AnchorEpisode(t=7, extreme_idx=6, extreme_price=D("94"),
+                         kind="fvg", fill=D("0.5"), strength=D("0.4")),
+        rz.AnchorEpisode(t=5, extreme_idx=4, extreme_price=D("96"),
+                         kind="fvg", fill=D("0.5"), strength=None),
+    )
+    eng.on_bos(bar(10, "102", "110", "101.5", "109"), "up", D("108"),
+               "tgt1", eps, atr_prev=D("2"))
+    assert eng.dr_low == D("95")   # сильнейшая опора, хотя t=4 не поздний
+    # Равная сила -> ранний эпизод, а не поздний.
+    eng2 = engine(cfg)
+    eps2 = (
+        rz.AnchorEpisode(t=6, extreme_idx=5, extreme_price=D("96"),
+                         kind="fvg", fill=D("0.5"), strength=D("1.0")),
+        rz.AnchorEpisode(t=4, extreme_idx=3, extreme_price=D("93"),
+                         kind="fvg", fill=D("0.5"), strength=D("1.0")),
+    )
+    eng2.on_bos(bar(10, "102", "110", "101.5", "109"), "up", D("108"),
+                "tgt1", eps2, atr_prev=D("2"))
+    assert eng2.dr_low == D("93")
+    # Пустые окна не участвуют: без силы нет опоры и нет запасной ветви.
+    eng3 = engine(cfg)
+    eps3 = (
+        rz.AnchorEpisode(t=4, extreme_idx=3, extreme_price=D("95"),
+                         kind="fvg", fill=D("0.5"), strength=None),
+        rz.AnchorEpisode(t=7, extreme_idx=6, extreme_price=D("94"),
+                         kind="fvg", fill=D("0.5"), strength=None),
+    )
+    evs3 = eng3.on_bos(bar(10, "102", "110", "101.5", "109"), "up", D("108"),
+                       "tgt1", eps3, atr_prev=D("2"))
+    assert eng3.state is rz.RangeState.PENDING_STRETCH
+    assert any("no_anchor" in (e.detail or "") for e in evs3)
+
+
+def test_fallback_excluded_by_any_pre_bos_test():
+    """A03 (3.3): запасная опора допустима только при доказанном
+    отсутствии ребаланса — отвергнутый (мелкий или сломанный) тест до BOS
+    включительно исключает ветвь; пустое окно её разрешает."""
+    cfg = rz.RangeZoneConfig(tick_size=TICK,
+                             no_rebalance_fallback="first_fvg",
+                             anchor_min_fill=D("0.25"))
+    # Тест мельче anchor_min_fill: ветвь first_fvg его не подхватывает.
+    eng = engine(cfg)
+    eps = (rz.AnchorEpisode(t=5, extreme_idx=4, extreme_price=D("95"),
+                            kind="fvg", fill=D("0.1")),)
+    evs = eng.on_bos(bar(10, "102", "110", "101.5", "109"), "up", D("108"),
+                     "tgt1", eps, atr_prev=D("2"))
+    assert eng.state is rz.RangeState.PENDING_STRETCH
+    assert any("no_anchor" in (e.detail or "") for e in evs)
+    # Сломанная опора тоже исключает запасную ветвь.
+    eng2 = engine(cfg)
+    eps2 = (rz.AnchorEpisode(t=5, extreme_idx=4, extreme_price=D("95"),
+                             kind="fvg", fill=D("0.5"), broken=True),)
+    evs2 = eng2.on_bos(bar(10, "102", "110", "101.5", "109"), "up", D("108"),
+                       "tgt1", eps2, atr_prev=D("2"))
+    assert any("no_anchor" in (e.detail or "") for e in evs2)
+    # Пустое окно: ветвь разрешена, но брать нечего -> тоже no_anchor.
+    eng3 = engine(cfg)
+    evs3 = eng3.on_bos(bar(10, "102", "110", "101.5", "109"), "up", D("108"),
+                       "tgt1", (), atr_prev=D("2"))
+    assert any("no_anchor" in (e.detail or "") for e in evs3)
+    # Опора до b проходит и без запасной ветви.
+    eng4 = engine(cfg)
+    eps4 = (rz.AnchorEpisode(t=5, extreme_idx=4, extreme_price=D("95"),
+                             kind="fvg", fill=D("0.5")),)
+    evs4 = eng4.on_bos(bar(10, "102", "110", "101.5", "109"), "up", D("108"),
+                       "tgt1", eps4, atr_prev=D("2"))
+    assert any(e.kind == "ANCHOR" for e in evs4)
+
+
+def test_bos_bar_fallback_real_prices_and_on_bos_only():
+    """A03 (3.3): bos_bar подставляет реальные цены бара b (не нулевую) и
+    допустим только при anchor_confirm=on_bos."""
+    cfg = rz.RangeZoneConfig(tick_size=TICK,
+                             no_rebalance_fallback="bos_bar",
+                             anchor_confirm="on_bos")
+    eng = engine(cfg)
+    b = bar(10, "102", "110", "101.5", "109")       # H=110, L=101.5
+    evs = eng.on_bos(b, "up", D("108"), "tgt1", (), atr_prev=D("2"))
+    # LONG: D=L[b], U=max(H[b..b])=H[b] — оба края по реальным ценам b.
+    assert eng.dr_low == D("101.5") and eng.dr_high == D("110")
+    assert eng.low_idx == 10 and eng.high_idx == 10
+    assert eng.state is rz.RangeState.PENDING_STRETCH
+    assert any(e.kind == "ANCHOR" for e in evs)
+    # Зеркально SHORT: U=H[b], D=L[b].
+    eng_s = engine(cfg)
+    eng_s.on_bos(bar(10, "108", "108.5", "101", "102"), "down", D("104"),
+                 "tgt1", (), atr_prev=D("2"))
+    assert eng_s.dr_high == D("108.5") and eng_s.dr_low == D("101")
+    # При both_pivots единственный бар b недопустим -> ветвь отклонена.
+    cfg2 = rz.RangeZoneConfig(tick_size=TICK,
+                              no_rebalance_fallback="bos_bar")
+    eng2 = engine(cfg2)
+    evs2 = eng2.on_bos(bar(10, "102", "110", "101.5", "109"), "up",
+                       D("108"), "tgt1", (), atr_prev=D("2"))
+    assert eng2.dr_low is None
+    assert any("no_anchor" in (e.detail or "") for e in evs2)
+    # fallback_exempt заменяет только проверку левого контакта основания
+    # и не блокирует саму ветвь.
+    cfg3 = rz.RangeZoneConfig(tick_size=TICK,
+                              no_rebalance_fallback="bos_bar",
+                              anchor_confirm="on_bos",
+                              fallback_exempt=True)
+    eng3 = engine(cfg3)
+    eng3.on_bos(bar(10, "102", "110", "101.5", "109"), "up", D("108"),
+                "tgt1", (), atr_prev=D("2"))
+    assert eng3.dr_low == D("101.5")
+
+
+def test_bounds_and_indices_cover_whole_segment():
+    """A03 (3.3): границы и индексы восстанавливают весь участок [a..b]:
+    вверх D=L[a] (экстремум опоры), U=max(H[a..b]) с индексом второго
+    края; вниз зеркально."""
+    eng = engine()
+    ep = rz.AnchorEpisode(t=5, extreme_idx=4, extreme_price=D("95"),
+                          kind="fvg", fill=D("0.3"),
+                          seg_high=D("120"), seg_high_idx=8)
+    eng.on_bos(bar(10, "102", "110", "101.5", "109"), "up", D("108"),
+               "tgt1", (ep,), atr_prev=D("2"))
+    assert eng.dr_low == D("95") and eng.dr_high == D("120")
+    assert eng.low_idx == 4 and eng.high_idx == 8
+    assert eng._missing_edge is None        # обе стороны известны сразу
+    # Зеркально вниз: U=H[a], D=min(L[a..b]).
+    eng2 = engine()
+    ep2 = rz.AnchorEpisode(t=5, extreme_idx=4, extreme_price=D("115"),
+                           kind="fvg", fill=D("0.3"),
+                           seg_low=D("99"), seg_low_idx=7)
+    eng2.on_bos(bar(10, "108", "108.5", "101", "102"), "down", D("104"),
+                "tgt1", (ep2,), atr_prev=D("2"))
+    assert eng2.dr_high == D("115") and eng2.dr_low == D("99")
+    assert eng2.high_idx == 4 and eng2.low_idx == 7
+    assert eng2._missing_edge is None
+
+
+# ------------------------------------------------------------ A04: ожидание
+
+def _wait_engine():
+    """Движок в WAIT_PIVOT: b=10, need=12, крайний срок 14."""
+    cfg = rz.RangeZoneConfig(tick_size=TICK, stretch_ttl=4,
+                             fractal_lr=(3, 3))
+    eng = engine(cfg)
+    ep = (rz.AnchorEpisode(t=9, extreme_idx=9, extreme_price=D("95"),
+                           kind="sweep", fill=D("0.4")),)
+    evs = eng.on_bos(bar(10, "102", "110", "101.5", "109"), "up", D("108"),
+                     "tgt1", ep, atr_prev=D("2"))
+    assert eng.state is rz.RangeState.WAIT_PIVOT
+    assert eng.expires_idx == 14
+    return eng, evs
+
+
+def test_pivot_confirm_keeps_original_stretch_ttl():
+    """A04 (3.3): подтверждение опоры не продлевает срок — крайний срок
+    остаётся b+stretch_ttl (новые экстремумы таймер не продлевают)."""
+    eng, _ = _wait_engine()
+    eng.on_bar(bar(11, "109", "113", "105", "112"))         # ещё не нужно
+    evs = eng.on_bar(bar(12, "112", "114", "105", "113"))   # подтверждение
+    assert eng.state is rz.RangeState.PENDING_STRETCH
+    assert any("pivot_confirmed" in (e.detail or "") for e in evs)
+    # Таймер от исходного b=10: 13 и 14 без касания опорного края.
+    eng.on_bar(bar(13, "113", "115", "105", "114"))
+    evs = eng.on_bar(bar(14, "114", "116", "105", "115"))
+    # 14 == 10+4 — последний срок не сдвинут подтверждением на баре 12.
+    assert eng.state is rz.RangeState.EXPIRED
+    assert any(e.kind == "EXPIRED" for e in evs)
+
+
+def test_wait_pivot_parent_lost_beats_confirmation():
+    """A04 (3.3): потеря родителя первична — раньше подтверждения и
+    контакта, в том числе на баре, который подтверждает опору."""
+    eng, _ = _wait_engine()
+    eng.note_parent(None, lost=True)
+    # До подтверждения: отмена вместо ожидания правых баров.
+    evs = eng.on_bar(bar(11, "109", "113", "105", "112"))
+    assert eng.state is rz.RangeState.SEEK
+    assert any(e.kind == "PARENT_LOST" for e in evs)
+    assert not any("pivot_confirmed" in (e.detail or "") for e in evs)
+    # На самом баре подтверждения отмена тоже первична.
+    eng2, _ = _wait_engine()
+    eng2.note_parent(None, lost=True)
+    evs2 = eng2.on_bar(bar(12, "112", "114", "105", "113"))
+    assert eng2.state is rz.RangeState.SEEK
+    assert any(e.kind == "PARENT_LOST" for e in evs2)
+    assert not any("pivot_confirmed" in (e.detail or "") for e in evs2)
+
+
+def _pending_fixed_low(cfg=None):
+    """PENDING с фиксированным нижним краем 95 и дотянутым верхом 112."""
+    eng = engine(cfg) if cfg is not None else engine()
+    eng.on_bos(bar(10, "102", "110", "101.5", "109"), "up", D("108"),
+               "tgt1", EPISODES, atr_prev=D("2"))
+    eng.on_bar(bar(11, "109", "112", "100", "111"))   # U=112, маска чиста
+    assert eng.state is rz.RangeState.PENDING_STRETCH
+    assert eng._fixed_edge == "low" and eng._missing_edge is None
+    return eng
+
+
+def test_pending_fixed_edge_violation_missing_only():
+    """A04 (3.3): нарушение фиксированного края в ожидании — до контакта.
+    Закрытие отменяет гипотезу; тень при missing_only тоже отменяет,
+    контакт на таком баре не принимается."""
+    eng = _pending_fixed_low()
+    # Закрытие ниже D: отмена, а не CONTACT от совпадения диапазона.
+    evs = eng.on_bar(bar(12, "100", "101", "94", "94.5"))
+    assert eng.state is rz.RangeState.SEEK
+    assert any(e.kind == "EDGE_CANCEL" and e.detail == "close_broke_fixed"
+               for e in evs)
+    assert all(e.kind != "CONTACT" for e in evs)
+    # Только тень ниже D (C внутри) при missing_only — тоже отмена.
+    eng2 = _pending_fixed_low()
+    evs2 = eng2.on_bar(bar(12, "100", "101", "94", "96"))
+    assert eng2.state is rz.RangeState.SEEK
+    assert any(e.kind == "EDGE_CANCEL" and e.detail == "wick_missing_only"
+               for e in evs2)
+
+
+def test_wait_pivot_requires_both_sides_right_bars():
+    """A04 (3.3): подтверждение опоры ждёт фактические правые бары обоих
+    краёв участка: need = max(b, extreme_idx+r, seg_low_idx+r,
+    seg_high_idx+r)."""
+    cfg = rz.RangeZoneConfig(tick_size=TICK, fractal_lr=(2, 2),
+                             stretch_ttl=8)
+    eng = engine(cfg)
+    ep = (rz.AnchorEpisode(t=8, extreme_idx=7, extreme_price=D("95"),
+                           kind="fvg", fill=D("0.5"),
+                           seg_high=D("112"), seg_high_idx=11,
+                           seg_low=D("90"), seg_low_idx=9),)
+    evs = eng.on_bos(bar(10, "102", "110", "101.5", "109"), "up", D("108"),
+                     "tgt1", ep, atr_prev=D("2"))
+    assert eng.state is rz.RangeState.WAIT_PIVOT
+    assert eng.expires_idx == 18                    # b + stretch_ttl
+    # 11 и 12: правые бары extreme/seg_low уже есть, но seg_high_idx=11
+    # требует 11+2=13 — подтверждения ещё нет.
+    assert eng.on_bar(bar(11, "106", "108", "100", "105")) == []
+    evs = eng.on_bar(bar(12, "105", "107", "101", "104"))
+    assert eng.state is rz.RangeState.WAIT_PIVOT
+    assert not any("pivot_confirmed" in (e.detail or "") for e in evs)
+    # 13 == need: подтверждение, границы по опоре и второму краю участка.
+    evs = eng.on_bar(bar(13, "104", "108", "100", "105"))
+    assert eng.state is rz.RangeState.PENDING_STRETCH
+    assert any("pivot_confirmed" in (e.detail or "") for e in evs)
+    assert eng.dr_low == D("95") and eng.low_idx == 7
+    assert eng.dr_high == D("112") and eng.high_idx == 11
+    assert eng.eq == D("103.5")
+    # Контакт на последующем баре активирует диапазон.
+    evs = eng.on_bar(bar(14, "105", "108", "95", "100"))
+    assert eng.state is rz.RangeState.ACTIVE
+    assert any(e.kind == "CONTACT" for e in evs)
+
+
+def test_pending_fixed_edge_wick_both_until_contact():
+    """A04 (3.3): при both_until_contact тень сбрасывает связь стороны,
+    новый экстремум принимается к проверке; на дедлайне грязная маска
+    не даёт ACTIVE по остаточному касанию."""
+    cfg = rz.RangeZoneConfig(tick_size=TICK, stretch_ttl=4,
+                             stretch_side="both_until_contact")
+    # Тень ниже D: EDGE_RESET, новый экстремум 94 принят к проверке.
+    eng = _pending_fixed_low(cfg)
+    evs = eng.on_bar(bar(12, "100", "101", "94", "96"))
+    assert eng.state is rz.RangeState.PENDING_STRETCH
+    assert any(e.kind == "EDGE_RESET" for e in evs)
+    assert eng.dr_low == D("94")
+    assert eng._fixed_edge is None and eng._missing_edge == "low"
+    # Следующий бар гасит маску и запоминает момент установки.
+    eng.on_bar(bar(13, "97", "100", "96", "99"))
+    assert eng.state is rz.RangeState.PENDING_STRETCH
+    assert eng._missing_edge is None and eng._both_established_at == 13
+    # Касание восстановленного края активирует (последний срок).
+    evs = eng.on_bar(bar(14, "97", "113", "94", "110"))
+    assert eng.state is rz.RangeState.ACTIVE
+    assert any(e.kind == "CONTACT" for e in evs)
+    # Первый проступ ровно на дедлайне: EDGE_RESET оставляет маску
+    # нечистой -> EXPIRED, контакт по старому краю не принимается.
+    eng2 = _pending_fixed_low(cfg)
+    eng2.on_bar(bar(12, "109", "113", "100", "112"))
+    eng2.on_bar(bar(13, "109", "113", "100", "112"))
+    evs2 = eng2.on_bar(bar(14, "100", "113", "94", "111"))
+    assert eng2.state is rz.RangeState.EXPIRED
+    assert any(e.kind == "EDGE_RESET" for e in evs2)
+    assert any(e.kind == "EXPIRED" for e in evs2)
+    assert all(e.kind != "CONTACT" for e in evs2)
+
+
+# ------------------------------------------------------------ A05: закрытие
+
+def test_reclaim_window_direction_rows_deviate():
+    """A05 (3.3): в reclaim_window обе направленные строки дают DEVIATING
+    со старыми краями — завершения на этом же закрытии нет."""
+    eng = engine(CFG_RECLAIM)
+    to_active(eng)                              # [95, 112]
+    v = eng.version
+    # C>U у LONG — выход по направлению тоже в окно отклонения.
+    evs = eng.on_bar(bar(20, "113", "114", "111", "113"))
+    assert eng.state is rz.RangeState.DEVIATING
+    assert eng.dr_high == D("112")              # старые края сохранены
+    assert eng.version == v + 1
+    assert any(e.kind == "DEVIATING" and e.detail == "close_above"
+               for e in evs)
+    assert all(e.kind not in ("COMPLETED", "WICK_EXPANSION") for e in evs)
+    # ...и C<D у LONG.
+    eng2 = engine(CFG_RECLAIM)
+    to_active(eng2)
+    evs2 = eng2.on_bar(bar(20, "94", "95", "93", "94"))
+    assert eng2.state is rz.RangeState.DEVIATING
+    assert eng2.dr_low == D("95")
+    assert any(e.kind == "DEVIATING" and e.detail == "close_below"
+               for e in evs2)
+
+
+def test_body_classified_by_old_bounds_single_branch():
+    """A05 (3.3): тело классифицируется по старым краям до любого
+    расширения, применяется ровно одна ветвь; равенство не завершает."""
+    # Закрытие за верхом при тени ещё выше: завершение, не расширение.
+    eng = engine()
+    to_active(eng)                              # [95, 112], version v
+    v = eng.version
+    evs = eng.on_bar(bar(20, "111", "115", "110", "113"))
+    assert eng.state is rz.RangeState.COMPLETED
+    assert eng.dr_high == D("112")              # край не растянут
+    assert eng.version == v + 1
+    assert any(e.kind == "COMPLETED" and e.detail == "close_above"
+               for e in evs)
+    assert all(e.kind != "WICK_EXPANSION" for e in evs)
+    # Равенство C==U расширение разрешает, но не завершает.
+    eng2 = engine()
+    to_active(eng2)
+    evs2 = eng2.on_bar(bar(20, "111", "115", "110", "112"))
+    assert eng2.state is rz.RangeState.ACTIVE
+    assert eng2.dr_high == D("115")
+    assert all(e.kind != "COMPLETED" for e in evs2)
+    # Гэп: открытие снаружи, закрытие внутри — только метка гэпа,
+    # ветвь тени на том же баре не применяется.
+    eng3 = engine()
+    to_active(eng3)
+    evs3 = eng3.on_bar(bar(20, "94", "101", "93.5", "100"))
+    assert eng3.state is rz.RangeState.ACTIVE
+    assert any(e.kind == "GAP" and e.detail == "open_below" for e in evs3)
+    assert all(e.kind != "WICK_EXPANSION" for e in evs3)
+    assert eng3.dr_low == D("95")               # край по тени не съехал
+
+
+# ------------------------------------- контрольная последовательность №1
+
+def _control1_active(side="up", cfg=None):
+    """ACTIVE на H4: D=100, U=110, τ=0.01 (контроль №1, адд. 3.2)."""
+    cfg = cfg if cfg is not None else rz.RangeZoneConfig(tick_size=TICK)
+    eng = engine(cfg, tf=rz.TF.H4)
+    if side == "up":
+        ep = (rz.AnchorEpisode(t=5, extreme_idx=4, extreme_price=D("100"),
+                               kind="fvg", fill=D("0.3")),)
+        eng.on_bos(bar(10, "102", "110", "99.5", "109", tf=rz.TF.H4),
+                   "up", D("108"), "tgt1", ep, atr_prev=D("2"))
+        eng.on_bar(bar(11, "108", "110", "100", "109", tf=rz.TF.H4))
+    else:
+        ep = (rz.AnchorEpisode(t=5, extreme_idx=4, extreme_price=D("110"),
+                               kind="fvg", fill=D("0.3")),)
+        eng.on_bos(bar(10, "108", "110.5", "101", "102", tf=rz.TF.H4),
+                   "down", D("104"), "tgt1", ep, atr_prev=D("2"))
+        eng.on_bar(bar(11, "108", "110", "100", "101", tf=rz.TF.H4))
+    assert eng.state is rz.RangeState.ACTIVE
+    assert eng.dr_low == D("100") and eng.dr_high == D("110")
+    return eng
+
+
+def test_control1_active_close_classification():
+    """Контроль №1: независимые бары на активном H4 [100,110] и молчание
+    старой версии после 55 дней искусственных данных."""
+    # (108,111,107,110.01) у LONG -> COMPLETED без растяжения.
+    eng = _control1_active("up")
+    v = eng.version
+    evs = eng.on_bar(bar(100, "108", "111", "107", "110.01", tf=rz.TF.H4))
+    assert eng.state is rz.RangeState.COMPLETED
+    assert eng.dr_low == D("100") and eng.dr_high == D("110")
+    assert eng.version == v + 1
+    assert any(e.kind == "COMPLETED" and e.detail == "close_above"
+               for e in evs)
+    assert all(e.kind != "WICK_EXPANSION" for e in evs)
+    # Старая версия не реагирует даже после 55 дней (330 H4) данных.
+    for k in range(330):
+        b = bar(200 + k, "105", "115", "95", "112", tf=rz.TF.H4)
+        assert eng.on_bar(b) == [], f"k={k}"
+    assert eng.state is rz.RangeState.COMPLETED
+    assert eng.version == v + 1
+    # (108,111,107,109) -> единственное расширение U до 111, M=105.5.
+    eng = _control1_active("up")
+    v = eng.version
+    evs = eng.on_bar(bar(100, "108", "111", "107", "109", tf=rz.TF.H4))
+    wicks = [e for e in evs if e.kind == "WICK_EXPANSION"]
+    assert len(wicks) == 1
+    assert eng.state is rz.RangeState.ACTIVE
+    assert eng.dr_high == D("111") and eng.eq == D("105.5")
+    assert eng.version == v + 1
+    # Первый бар у SHORT инвалидирует DR в immediate.
+    eng = _control1_active("down")
+    evs = eng.on_bar(bar(100, "108", "111", "107", "110.01", tf=rz.TF.H4))
+    assert eng.state is rz.RangeState.INVALIDATED
+    assert any(e.kind == "RANGE_INVALIDATED" and e.detail == "close_above"
+               for e in evs)
+
+
+def test_control1_mirror_equality_wicks_and_gap():
+    """Контроль №1 (продолжение): зеркальный нижний край, равенство,
+    одновременный выход второй тенью и открытие снаружи."""
+    # Нижний край: LONG C<D -> INVALIDATED.
+    eng = _control1_active("up")
+    evs = eng.on_bar(bar(100, "102", "103", "99", "99.99", tf=rz.TF.H4))
+    assert eng.state is rz.RangeState.INVALIDATED
+    assert any(e.kind == "RANGE_INVALIDATED" for e in evs)
+    # ...а SHORT C<D -> COMPLETED по направлению, без растяжения.
+    eng = _control1_active("down")
+    v = eng.version
+    evs = eng.on_bar(bar(100, "102", "103", "99", "99.99", tf=rz.TF.H4))
+    assert eng.state is rz.RangeState.COMPLETED
+    assert eng.dr_low == D("100")
+    assert eng.version == v + 1
+    assert any(e.kind == "COMPLETED" and e.detail == "close_below"
+               for e in evs)
+    # Равенство C==U у LONG: не завершает, тенью расширяет верх.
+    eng = _control1_active("up")
+    evs = eng.on_bar(bar(100, "108", "111", "107", "110", tf=rz.TF.H4))
+    assert eng.state is rz.RangeState.ACTIVE
+    assert eng.dr_high == D("111")
+    assert all(e.kind != "COMPLETED" for e in evs)
+    # Равенство C==D у SHORT: не завершает, тенью расширяет низ.
+    eng = _control1_active("down")
+    evs = eng.on_bar(bar(100, "102", "103", "99", "100", tf=rz.TF.H4))
+    assert eng.state is rz.RangeState.ACTIVE
+    assert eng.dr_low == D("99")
+    assert all(e.kind != "COMPLETED" for e in evs)
+    # Одновременный выход второй тенью: pause -> SEEK.
+    eng = _control1_active("up")
+    evs = eng.on_bar(bar(100, "108", "111", "99", "109", tf=rz.TF.H4))
+    assert eng.state is rz.RangeState.SEEK
+    assert any(e.kind == "WICK_EXPANSION" for e in evs)
+    # ...и expand_both: оба края на тень, без завершения и входа.
+    cfg = rz.RangeZoneConfig(tick_size=TICK, both_wicks="expand_both")
+    eng = _control1_active("up", cfg)
+    evs = eng.on_bar(bar(100, "108", "111", "99", "109", tf=rz.TF.H4))
+    assert eng.state is rz.RangeState.ACTIVE
+    assert eng.dr_high == D("111") and eng.dr_low == D("99")
+    assert all(e.kind != "COMPLETED" for e in evs)
+    # Открытие снаружи: только гэп, ветвь тени не применяется.
+    eng = _control1_active("up")
+    evs = eng.on_bar(bar(100, "111", "111", "107", "109", tf=rz.TF.H4))
+    assert eng.state is rz.RangeState.ACTIVE
+    assert any(e.kind == "GAP" and e.detail == "open_above" for e in evs)
+    assert all(e.kind != "WICK_EXPANSION" for e in evs)
+    assert eng.dr_high == D("110")
+    # Зеркально: открытие ниже нижней границы.
+    eng = _control1_active("up")
+    evs = eng.on_bar(bar(100, "99", "103", "99", "101", tf=rz.TF.H4))
+    assert eng.state is rz.RangeState.ACTIVE
+    assert any(e.kind == "GAP" and e.detail == "open_below" for e in evs)
+    assert all(e.kind != "WICK_EXPANSION" for e in evs)
+    assert eng.dr_low == D("100")
+
+
 def test_snapshot_is_consistent_record():
     eng = engine()
     to_active(eng)
     snap = eng.snapshot(bar(11, "109", "112", "95", "111"))
     # Снимок проходит проверки контракта как RangeSnapshot.
+    # observed_idx=491002: закрытие 11:00 = open(10:00)+1h от 01.01.1970.
     full = dict(symbol="BTC/USDT", tf=rz.TF.H1, created_idx=10,
-                observed_idx=11,
+                observed_idx=491002,
                 observed_at_utc=rz.utc(2026, 1, 5, 11),
                 as_of_utc=rz.utc(2026, 1, 5, 11),
                 segment_id="seg", config_hash="h",

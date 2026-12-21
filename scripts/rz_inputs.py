@@ -61,11 +61,46 @@ VISUAL_SYMBOLS = ("BTC/USDT", "ETH/USDT", "SOL/USDT")
 # запросом свечей у этой биржи.
 TRADING_SOURCES = frozenset({"update_history", "fetch_full_history"})
 TRADING_EXCHANGES = {"binance": "base_asset"}
+# B16: для Binance USDⓈ-M swap — ссылка на USDⓈ-M Kline Data (не Spot).
 BINANCE_KLINE_DOC = (
+    "https://developers.binance.com/docs/derivatives/usds-margined-futures/"
+    "market-data/rest-api/Kline-Candlestick-Data"
+)
+BINANCE_SPOT_DOC = (
     "https://developers.binance.com/en/docs/catalog/"
     "core-trading-spot-trading/api/rest-api/market"
 )
 CODE_PATH_REF = "backtest/cache_ohlcv.py:update_history->data/exchange_client"
+
+# Схема 2 входов (раздел 2.5/2.6).
+SPEC_SCHEMA_VERSION = 2
+WARMUP_BARS_REQUIRED = 916
+# Пулы исследовательского набора (раздел 2.6); выбор не автоматический.
+_POOL_A29 = (
+    "1000PEPE/USDT", "AAVE/USDT", "ADA/USDT", "APE/USDT", "APT/USDT",
+    "ARB/USDT", "ATOM/USDT", "AVAX/USDT", "BCH/USDT", "BNB/USDT",
+    "BTC/USDT", "CRV/USDT", "DOGE/USDT", "DOT/USDT", "ETH/USDT",
+    "FET/USDT", "INJ/USDT", "LDO/USDT", "LINK/USDT", "LTC/USDT",
+    "NEAR/USDT", "OP/USDT", "PENDLE/USDT", "SNX/USDT", "SOL/USDT",
+    "SUI/USDT", "UNI/USDT", "XRP/USDT", "ZEC/USDT",
+)
+_POOL_B34 = tuple(sorted(set(_POOL_A29) | {
+    "POL/USDT", "TAO/USDT", "TIA/USDT", "WIF/USDT", "ZRO/USDT",
+}))
+POOLS = {
+    "A29": {
+        "symbols": _POOL_A29,
+        "window": {"start_utc": "2023-08-27T08:00:00Z",
+                   "end_utc": "2026-12-17T13:15:00Z"},
+        "warmup_bars": WARMUP_BARS_REQUIRED,
+    },
+    "B34": {
+        "symbols": _POOL_B34,
+        "window": {"start_utc": "2024-09-23T04:00:00Z",
+                   "end_utc": "2026-12-17T13:15:00Z"},
+        "warmup_bars": WARMUP_BARS_REQUIRED,
+    },
+}
 
 # Проверенный исторический отчёт с зафиксированным составом H-002
 # (раздел 5.2 п.5: «привязать к известному набору эксперимента H-002»).
@@ -341,15 +376,26 @@ def consensus(entries: list, key: int) -> Optional[str]:
 def verify_dataset(entry: dict, *, expected_exchange: Optional[str],
                    expected_market: Optional[str],
                    requested_from: Optional[datetime],
-                   requested_to: Optional[datetime]) -> list:
+                   requested_to: Optional[datetime],
+                   expected_symbol: Optional[str] = None) -> list:
+    """Строгая проверка выбранного файла (B15): полный expected_symbol,
+    биржа, рынок, ТФ и интервал передаются в verify_unified_file."""
     path = entry["path"]
+    sym = expected_symbol
+    if sym is None:
+        m = entry.get("manifest") or {}
+        sym = m.get("symbol") or (parse_unified_name(path) or {}).get("symbol")
     issues: list = []
+    if sym is None:
+        issues.append(make_issue(str(path.as_posix()), "RZ_VERIFY_FAILED",
+                                 "expected_symbol не определён"))
+        return issues
     try:
         verify_unified_file(
             path,
             expected_exchange=expected_exchange,
             expected_market=expected_market,
-            expected_symbol=None,
+            expected_symbol=sym,
             expected_timeframe=EXPECTED_TIMEFRAME,
             strict=True,
             max_tail_age=None,
@@ -420,29 +466,318 @@ def derive_tick(df: pd.DataFrame, warmup_df: pd.DataFrame,
     return tick, prefix
 
 
-def volume_kind_of(manifest: dict) -> tuple:
+def volume_kind_of(manifest: dict,
+                   spec_volume: Optional[dict] = None) -> tuple:
+    """Доказательство объёма (B16).
+
+    При подтверждённой записи `volume` схемы 2 (kind trades/ticks,
+    unit base_asset, field volume, проверенный provenance) — trades.
+    Иначе для Binance USDⓈ-M swap источник и поле доказываются только
+    USDⓈ-M Kline Data; без доказательств — unavailable."""
     source = manifest.get("source")
     exchange = manifest.get("exchange")
-    if source in TRADING_SOURCES and exchange in TRADING_EXCHANGES:
+    market = manifest.get("market_type")
+    if spec_volume is not None:
+        # Схема 2: объём доказывается ТОЛЬКО записью volume (B16).
+        proven = (isinstance(spec_volume, dict)
+                  and spec_volume.get("kind") in ("trades", "ticks")
+                  and spec_volume.get("unit") == "base_asset"
+                  and spec_volume.get("field") == "volume"
+                  and spec_volume.get("provenance_ok"))
+        if not proven or exchange not in TRADING_EXCHANGES \
+                or source not in TRADING_SOURCES:
+            return "unavailable", None, (
+                f"source={source!r} exchange={exchange!r}: семантика ряда "
+                f"объёма не доказана (раздел 5.2, «Неопределённое "
+                f"происхождение»)")
+        ref = (f"{CODE_PATH_REF}; {exchange} {market} USDⓈ-M kline "
+               f"field=volume; {BINANCE_KLINE_DOC}; "
+               f"provenance={spec_volume.get('provenance_ref')}")
+        return str(spec_volume["kind"]), "base_asset", ref
+    if source in TRADING_SOURCES and exchange in TRADING_EXCHANGES \
+            and market in (None, "swap"):
         kind = "trades"
         unit = TRADING_EXCHANGES[exchange]
-        ref = (f"{CODE_PATH_REF}; {exchange} kline; {BINANCE_KLINE_DOC}")
+        ref = (f"{CODE_PATH_REF}; {exchange} {market or 'swap'} USDⓈ-M kline "
+               f"field=volume; {BINANCE_KLINE_DOC}")
         return kind, unit, ref
     return "unavailable", None, (
         f"source={source!r} exchange={exchange!r}: семантика ряда "
         f"не доказана (раздел 5.2, «Неопределённое происхождение»)")
 
 
-def volume_shares(df: pd.DataFrame) -> dict:
-    vol = df["volume"]
+def volume_shares(df: pd.DataFrame, *,
+                  interval: Optional[tuple] = None) -> dict:
+    """Доли объёма: known / unknown / zero + явный счётчик zero_count.
+
+    При заданном ``interval=(start, end)`` — строго по окну [start, end)
+    (неизвестный объём отделён от нулевого) (B16)."""
+    sub = df
+    if interval is not None:
+        start, end = interval
+        sub = df.loc[(df.index >= pd.Timestamp(start))
+                     & (df.index < pd.Timestamp(end))]
+    vol = sub["volume"]
     total = int(len(vol))
     unknown = int(vol.isna().sum())
-    known_nonzero = int((vol.fillna(-1) > 0).sum())
-    zero = total - unknown - known_nonzero
+    zero_count = int((~vol.isna() & (vol == 0)).sum())
+    known_nonzero = total - unknown - zero_count
     return {"known": share(known_nonzero, total),
             "unknown": share(unknown, total),
-            "zero": share(zero, total),
+            "zero": share(zero_count, total),
+            "zero_count": zero_count,
             "rows": total}
+
+
+# ------------------------------------- схема 2: instrument-spec и selected
+
+def _parse_utc_z(value) -> datetime:
+    if not isinstance(value, str) or not value.endswith("Z"):
+        raise ValueError("RZ_TIME_FORMAT")
+    return parse_iso(value)
+
+
+def _sha_ok(ref_dir: Path, row: dict, issues: list, where: str,
+            severity: str = "blocking") -> bool:
+    """provenance_ref (локальный путь) и provenance_sha256 (64 hex lower)."""
+    ref = row.get("provenance_ref")
+    sha = row.get("provenance_sha256")
+    if ref is None or sha is None:
+        issues.append(make_issue(where, "RZ_PROVENANCE_MISSING",
+                                 "provenance_ref/provenance_sha256 отсутствуют",
+                                 severity=severity))
+        return False
+    if (not isinstance(sha, str) or len(sha) != 64
+            or any(c not in "0123456789abcdef" for c in sha)):
+        issues.append(make_issue(where, "RZ_PROVENANCE_SHA_BAD", str(sha),
+                                 severity=severity))
+        return False
+    if not isinstance(ref, str) or not ref.strip() or os.path.isabs(ref):
+        issues.append(make_issue(where, "RZ_PROVENANCE_REF_BAD", str(ref),
+                                 severity=severity))
+        return False
+    base = ref_dir.resolve()
+    p = (base / ref).resolve()
+    try:
+        p.relative_to(base)
+    except ValueError:
+        issues.append(make_issue(where, "RZ_PROVENANCE_REF_BAD",
+                                 "вне каталога спецификации",
+                                 severity=severity))
+        return False
+    if not p.is_file():
+        issues.append(make_issue(where, "RZ_PROVENANCE_MISSING",
+                                 f"файл {ref} не найден", severity=severity))
+        return False
+    if sha256_file(p) != sha:
+        issues.append(make_issue(where, "RZ_PROVENANCE_SHA_MISMATCH", ref,
+                                 severity=severity))
+        return False
+    return True
+
+
+def load_instrument_spec(spec, spec_dir: Path) -> tuple:
+    """Схема 2 ``--instrument-spec`` (раздел 2.5, B13/B16).
+
+    Возвращает (map[(exchange,market,symbol,tf)] -> entry, issues).
+    Плоская схема 1 не выдаёт исследовательского допуска."""
+    issues: list = []
+    res: dict = {}
+    if not isinstance(spec, dict):
+        issues.append(make_issue("instrument_spec", "RZ_SPEC_INVALID",
+                                 "не объект"))
+        return res, issues
+    if spec.get("schema_version") != SPEC_SCHEMA_VERSION:
+        issues.append(make_issue(
+            "instrument_spec", "RZ_SPEC_SCHEMA_V1",
+            f"schema_version={spec.get('schema_version')!r}: плоская схема 1 "
+            "не даёт исследовательского допуска без миграции доказательств"))
+        return res, issues
+    rows = spec.get("instruments")
+    if not isinstance(rows, list) or not rows:
+        issues.append(make_issue("instrument_spec", "RZ_SPEC_EMPTY",
+                                 "instruments пуст"))
+        return res, issues
+    required = ("exchange", "market_type", "symbol", "exchange_symbol",
+                "contract_type", "timeframe", "price_kind", "source",
+                "tick_intervals", "volume")
+    seen: set = set()
+    dup_keys: set = set()
+    for idx, row in enumerate(rows):
+        where = f"instrument_spec.instruments[{idx}]"
+        if not isinstance(row, dict):
+            issues.append(make_issue(where, "RZ_SPEC_INVALID", "не объект"))
+            continue
+        missing = [k for k in required if row.get(k) is None]
+        if missing:
+            issues.append(make_issue(where, "RZ_SPEC_FIELD_MISSING",
+                                     ", ".join(missing)))
+            continue
+        key = (row["exchange"], row["market_type"], row["symbol"],
+               row["timeframe"])
+        if key in seen:
+            issues.append(make_issue(where, "RZ_DUPLICATE_INSTRUMENT_KEY",
+                                     "|".join(map(str, key))))
+            dup_keys.add(key)
+            res.pop(key, None)
+            continue
+        seen.add(key)
+        ok = True
+        # volume: доказательство источника, поля и единицы (B16)
+        vol = row.get("volume")
+        if not isinstance(vol, dict):
+            issues.append(make_issue(where + ".volume", "RZ_SPEC_FIELD_MISSING",
+                                     "volume не объект"))
+            continue
+        vol_ok = (vol.get("kind") in ("trades", "ticks")
+                  and vol.get("unit") == "base_asset"
+                  and vol.get("field") == "volume")
+        prov_ok = _sha_ok(spec_dir, vol, issues, where + ".volume",
+                          severity="warning")
+        if not (vol_ok and prov_ok):
+            if not (vol_ok and not prov_ok):
+                issues.append(make_issue(where + ".volume",
+                                         "RZ_VOLUME_KIND_UNPROVEN",
+                                         "volume не доказан (kind/unit/field)",
+                                         severity="warning"))
+            # H-004 блокируется, но тик инструмента не обязан падать.
+        vol = dict(vol, provenance_ok=bool(vol_ok and prov_ok))
+        # tick_intervals: непустой, отсортированный, без дыр/перекрытий
+        ivs = row.get("tick_intervals")
+        if not isinstance(ivs, list) or not ivs:
+            issues.append(make_issue(where, "RZ_TICK_INTERVALS_EMPTY",
+                                     "пустой массив tick_intervals"))
+            continue
+        parsed: list = []
+        for j, iv in enumerate(ivs):
+            iwhere = f"{where}.tick_intervals[{j}]"
+            if not isinstance(iv, dict):
+                issues.append(make_issue(iwhere, "RZ_TICK_INTERVAL_INVALID",
+                                         "не объект"))
+                ok = False
+                continue
+            try:
+                start = _parse_utc_z(iv.get("effective_from_utc"))
+                end = _parse_utc_z(iv.get("effective_to_utc"))
+                if not start < end:
+                    raise ValueError("RZ_TICK_INTERVAL_ORDER")
+                tick = D(str(iv.get("tick_size")))
+                if not tick.is_finite() or tick <= 0:
+                    raise ValueError("RZ_BAD_TICK")
+                if not isinstance(iv.get("tick_source"), str) \
+                        or not iv["tick_source"]:
+                    raise ValueError("RZ_TICK_SOURCE_MISSING")
+                if iv.get("change_ref") is not None \
+                        and not isinstance(iv["change_ref"], str):
+                    raise ValueError("RZ_CHANGE_REF_BAD")
+            except (ValueError, ArithmeticError) as err:
+                issues.append(make_issue(iwhere, "RZ_TICK_INTERVAL_INVALID",
+                                         str(err)))
+                ok = False
+                continue
+            if not _sha_ok(spec_dir, iv, issues, iwhere):
+                ok = False
+            parsed.append((start, end, tick, iv))
+        ordered = sorted(parsed, key=lambda x: x[0])
+        if [p[0] for p in parsed] != [p[0] for p in ordered]:
+            issues.append(make_issue(where, "RZ_TICK_INTERVALS_UNSORTED",
+                                     "интервалы не отсортированы"))
+            ok = False
+        for a, b in zip(ordered, ordered[1:]):
+            if a[1] > b[0]:
+                issues.append(make_issue(
+                    where, "RZ_TICK_INTERVAL_OVERLAP",
+                    f"{iso(a[1])} > {iso(b[0])}"))
+                ok = False
+            elif a[1] < b[0]:
+                issues.append(make_issue(
+                    where, "RZ_TICK_INTERVAL_GAP",
+                    f"{iso(a[1])} .. {iso(b[0])}"))
+                ok = False
+        res[key] = {"row": row, "intervals": tuple(ordered),
+                    "volume": vol, "ok": ok}
+    for key in dup_keys:
+        res.pop(key, None)
+    return res, issues
+
+
+def tick_at(intervals: tuple, ts: datetime) -> Optional[D]:
+    t = ts.replace(tzinfo=timezone.utc) if ts.tzinfo is None \
+        else ts.astimezone(timezone.utc)
+    for start, end, tick, _ in intervals:
+        if start <= t < end:
+            return tick
+    return None
+
+
+def active_intervals(intervals: tuple, warmup_start: Optional[datetime],
+                     window_end: Optional[datetime]) -> list:
+    """Хеш-активная часть интервалов: только пересекающие [warmup, end)."""
+    out = []
+    for start, end, tick, _ in intervals:
+        lo = max(start, warmup_start) if warmup_start is not None else start
+        hi = min(end, window_end) if window_end is not None else end
+        if lo < hi:
+            out.append({"effective_from_utc": iso(lo),
+                        "effective_to_utc": iso(hi),
+                        "tick_size": str(tick)})
+    return out
+
+
+def check_tick_intervals(df: pd.DataFrame, intervals: tuple, *,
+                         warmup_start: Optional[datetime],
+                         window_end: Optional[datetime],
+                         path: Path, issues: list) -> bool:
+    """Покрытие и проверка O/H/L/C по тику на открытие 15m-слота (B13).
+
+    На границе effective_from_utc действует новый тик; смена внутри 15m
+    без доказуемой разбивки блокирует слот; старые экстремумы не
+    перепроверяются по новой сетке (действует тик своего слота)."""
+    if warmup_start is not None and intervals[0][0] > warmup_start:
+        issues.append(make_issue(str(path.as_posix()),
+                                 "RZ_TICK_INTERVAL_COVERAGE",
+                                 f"нет покрытия от {iso(warmup_start)}"))
+        return False
+    if window_end is not None and intervals[-1][1] < window_end:
+        issues.append(make_issue(str(path.as_posix()),
+                                 "RZ_TICK_INTERVAL_COVERAGE",
+                                 f"нет покрытия до {iso(window_end)}"))
+        return False
+    boundaries = [iv[0] for iv in intervals[1:]]
+    lo = pd.Timestamp(warmup_start) if warmup_start is not None else None
+    hi = pd.Timestamp(window_end) if window_end is not None else None
+    for idx, ts in enumerate(df.index):
+        if lo is not None and ts < lo:
+            continue
+        if hi is not None and ts >= hi:
+            continue
+        t = ts.to_pydatetime()
+        t = t.replace(tzinfo=timezone.utc) if t.tzinfo is None \
+            else t.astimezone(timezone.utc)
+        tick = tick_at(intervals, t)
+        if tick is None:
+            issues.append(make_issue(str(path.as_posix()),
+                                     "RZ_TICK_INTERVAL_COVERAGE",
+                                     f"слот {iso(t)} вне интервалов"))
+            return False
+        for bnd in boundaries:
+            if t < bnd < t + TF_15M:
+                issues.append(make_issue(
+                    str(path.as_posix()), "RZ_TICK_SPLIT_SLOT",
+                    f"смена тика {iso(bnd)} внутри 15m слота {iso(t)}"))
+                return False
+        for col in ("open", "high", "low", "close"):
+            v = df[col].iloc[idx]
+            if v is None or (isinstance(v, float) and pd.isna(v)):
+                continue
+            p = D(str(v))
+            if p <= 0 or (p / tick) != (p / tick).to_integral_value():
+                issues.append(make_issue(
+                    str(path.as_posix()), "RZ_TICK_GRID_LATE",
+                    f"первое нарушение кратности на idx={idx} "
+                    f"ts={iso(t)} price={p} tick={tick}"))
+                return False
+    return True
 
 
 # ------------------------------------------------------------ сборка выхода
@@ -528,7 +863,9 @@ def dataset_entry(entry: dict, *, out_dir: Path,
 
 def build_outputs(cache_dir: Path, out_dir: Path,
                   universe_spec: Optional[dict],
-                  instrument_spec: Optional[dict]) -> dict:
+                  instrument_spec: Optional[dict], *,
+                  instrument_spec_dir: Optional[Path] = None,
+                  universe_spec_dir: Optional[Path] = None) -> dict:
     set_issues: list = []
     cfg_probe = RangeZoneConfig(tick_size=D("1"))
     warmup_bars, warmup_composition = warmup_plan(cfg_probe)
@@ -539,10 +876,15 @@ def build_outputs(cache_dir: Path, out_dir: Path,
         set_issues.append(make_issue(str(cache_dir.as_posix()),
                                      "RZ_CACHE_EMPTY",
                                      "*_15m.parquet не найдены"))
+    # Новый вход --universe-spec схемы 2 (выбранный пул A29/B34) отделён
+    # от исходной сверки H-002 (B14).
+    uni_is_selected = isinstance(universe_spec, dict) and (
+        universe_spec.get("schema_version") == SPEC_SCHEMA_VERSION
+        or "pool_id" in universe_spec)
     # Согласованность состава: спецификация владельца или консенсус.
     expected_exchange = None
     expected_market = None
-    if universe_spec:
+    if universe_spec and not uni_is_selected:
         expected_exchange = universe_spec.get("exchange")
         expected_market = universe_spec.get("market_type")
     else:
@@ -583,7 +925,9 @@ def build_outputs(cache_dir: Path, out_dir: Path,
 
     # ------------------------------------------------------- окна
     window = None
-    window_spec = (universe_spec or {}).get("window")
+    window_spec = None
+    if universe_spec and not uni_is_selected:
+        window_spec = universe_spec.get("window")
     if window_spec:
         window = {"start_utc": window_spec["start_utc"],
                   "end_utc": window_spec["end_utc"]}
@@ -646,14 +990,22 @@ def build_outputs(cache_dir: Path, out_dir: Path,
 
     # ------------------------------------------- тик/объём по инструментам
     inst_spec_map: dict = {}
-    if instrument_spec:
-        rows = instrument_spec if isinstance(instrument_spec, list) \
-            else instrument_spec.get("instruments", [])
-        for row in rows:
-            key = (row.get("exchange"), row.get("market_type"),
-                   row.get("symbol"), row.get("timeframe"))
-            inst_spec_map[key] = row
-    if not inst_spec_map:
+    spec_set_issues: list = []
+    if instrument_spec is not None:
+        spec_dir = instrument_spec_dir or Path(".")
+        inst_spec_map, spec_set_issues = load_instrument_spec(
+            instrument_spec, spec_dir)
+        blocking_spec = [i for i in spec_set_issues
+                         if i["severity"] == "blocking"]
+        set_issues.extend(blocking_spec)
+        if blocking_spec:
+            inst_spec_map = {}           # спецификация не прошла проверку
+        if instrument_spec is not None and not inst_spec_map:
+            set_issues.append(make_issue(
+                "rz_t0.json", "RZ_SPEC_UNUSABLE",
+                "переданная спецификация не прошла проверку; молчаливая "
+                "оценка тика не подставляется"))
+    else:
         set_issues.append(make_issue(
             "rz_t0.json", "RZ_INSTRUMENT_SPEC_ABSENT",
             "спецификация свойств инструментов не передана: тик оценивается "
@@ -704,46 +1056,69 @@ def build_outputs(cache_dir: Path, out_dir: Path,
                     str(e["path"].as_posix()), "RZ_READ_FAILED",
                     str(err)))
                 blocking_now = True
-        # Тик: подтверждённая спецификация или оценка на прогреве.
+            # B15: повторная сверка SHA-256 ПОСЛЕ чтения (защита от
+            # подмены файла между проверкой и чтением).
+            if df is not None and sha256_file(e["path"]) != m["file"]["sha256"]:
+                e["issues"].append(make_issue(
+                    str(e["path"].as_posix()), "RZ_SHA_MISMATCH_AFTER_READ",
+                    "содержимое файла изменено между проверкой и чтением"))
+                blocking_now = True
+                df = None
+        # Тик: подтверждённая спецификация схемы 2 или оценка на прогреве.
         tick = None
         tick_source = None
         estimated = True
         tick_effective_from = None
         prefix = None
-        spec_row = inst_spec_map.get(e["identity"])
-        if spec_row is not None:
-            try:
-                tick = D(str(spec_row["tick_size"]))
-                if not tick.is_finite() or tick <= 0:
-                    raise ValueError("RZ_BAD_TICK")
-            except (KeyError, ValueError) as err:
+        active_ivs = None
+        spec_entry = inst_spec_map.get(e["identity"])
+        if instrument_spec is not None and spec_entry is None:
+            # Переданная спецификация не покрывает инструмент: молчаливая
+            # оценка не подставляется (B13).
+            e["issues"].append(make_issue(
+                str(e["path"].as_posix()), "RZ_SPEC_INSTRUMENT_MISSING",
+                "нет записи в --instrument-spec для " + "|".join(
+                    map(str, e["identity"]))))
+            blocking_now = True
+        if spec_entry is not None:
+            row = spec_entry["row"]
+            if m["price_kind"] != row["price_kind"] or \
+                    m["source"] != row["source"]:
+                e["issues"].append(make_issue(
+                    str(e["path"].as_posix()), "RZ_SPEC_MANIFEST_MISMATCH",
+                    f"price_kind/source manifest={m['price_kind']}/"
+                    f"{m['source']} != spec={row['price_kind']}/{row['source']}"))
+            if not spec_entry["ok"]:
                 e["issues"].append(make_issue(
                     str(e["path"].as_posix()), "RZ_TICK_SPEC_INVALID",
-                    str(err)))
+                    "запись --instrument-spec не прошла проверку"))
                 tick = None
-            if tick is not None:
-                tick_source = "confirmed_spec"
-                estimated = False
-                try:
-                    tick_effective_from = parse_iso(
-                        spec_row["tick_effective_from"])
-                except (KeyError, ValueError) as err:
-                    e["issues"].append(make_issue(
-                        str(e["path"].as_posix()), "RZ_TICK_SPEC_INVALID",
-                        f"tick_effective_from: {err}"))
-                    tick = None
-        # Подтверждённый тик всё равно сверяется с фактической сеткой ряда:
-        # нарушение фиксируется на первом слоте, прошлое не меняется.
-        if spec_row is not None and tick is not None and df is not None:
-            viol = find_grid_violation(df, tick)
-            if viol is not None:
-                idx_v, ts_v, p_v = viol
-                e["issues"].append(make_issue(
-                    str(e["path"].as_posix()), "RZ_TICK_GRID_LATE",
-                    f"первое нарушение кратности на idx={idx_v} "
-                    f"ts={iso(ts_v.to_pydatetime())} price={p_v} "
-                    f"tick={tick}"))
-        if tick is None and df is not None and warmup_start is not None:
+            elif df is not None:
+                intervals = spec_entry["intervals"]
+                w_end = parse_iso(window["end_utc"]) \
+                    if window["end_utc"] else None
+                ok_iv = check_tick_intervals(
+                    df, intervals, warmup_start=warmup_start,
+                    window_end=w_end, path=e["path"],
+                    issues=e["issues"])
+                if ok_iv:
+                    t0 = parse_iso(window["start_utc"]) \
+                        if window["start_utc"] is not None \
+                        else (warmup_start or intervals[0][0])
+                    tick = tick_at(intervals, t0)
+                    if tick is not None:
+                        tick_source = "confirmed_spec"
+                        estimated = False
+                        tick_effective_from = next(
+                            iv[0] for iv in intervals
+                            if iv[0] <= t0 < iv[1])
+                        active_ivs = active_intervals(
+                            intervals, warmup_start, w_end)
+        # Подтверждённый тик указанного вида тоже сверяется с фактической
+        # сеткой ряда: нарушение фиксируется на первом слоте. При переданной
+        # спецификации молчаливая оценка тика не подставляется (B13).
+        if tick is None and df is not None and warmup_start is not None \
+                and instrument_spec is None:
             mask = ((df.index >= pd.Timestamp(warmup_start))
                     & (df.index < pd.Timestamp(warmup_end)))
             warm_df = df.loc[mask]
@@ -764,16 +1139,31 @@ def build_outputs(cache_dir: Path, out_dir: Path,
                     tick_source = "warmup_min_delta"
                     estimated = True
                     tick_effective_from = warmup_start
-        if tick is None and spec_row is None and df is not None:
+        if tick is None and spec_entry is None and df is not None:
             # Нет ни подтверждённой спецификации, ни пригодного прогрева.
             if not any(i["code"] == "RZ_TICK_UNKNOWN"
                        for i in e["issues"]):
                 e["issues"].append(make_issue(
                     str(e["path"].as_posix()), "RZ_TICK_UNKNOWN",
                     "тиковая спецификация не подтверждена"))
-        # Объём.
-        vol_kind, vol_unit, vol_ref = volume_kind_of(m)
-        shares = volume_shares(df) if df is not None else None
+        # Объём: доказательство схемы 2 либо происхождение манифеста (B16).
+        spec_vol = spec_entry.get("volume") if spec_entry is not None else None
+        vol_kind, vol_unit, vol_ref = volume_kind_of(m, spec_vol)
+        inter = None
+        if window["start_utc"] is not None and window["end_utc"] is not None:
+            inter = (parse_iso(window["start_utc"]),
+                     parse_iso(window["end_utc"]))
+        shares = volume_shares(df, interval=inter) if df is not None else None
+        # Покрытие прогрева 916 и окна — по фактическим слотам (B14).
+        if df is not None and window["start_utc"] is not None \
+                and window["end_utc"] is not None:
+            ws_p = pd.Timestamp(parse_iso(window["start_utc"]))
+            we_p = pd.Timestamp(parse_iso(window["end_utc"]))
+            e["_window_rows"] = int(((df.index >= ws_p) & (df.index < we_p)).sum())
+            if warmup_start is not None:
+                wu_p = pd.Timestamp(warmup_start)
+                e["_warmup_rows"] = int(((df.index >= wu_p)
+                                         & (df.index < ws_p)).sum())
         if vol_kind != "trades" and shares is not None:
             e["issues"].append(make_issue(
                 str(e["path"].as_posix()), "RZ_VOLUME_KIND_UNPROVEN",
@@ -807,6 +1197,7 @@ def build_outputs(cache_dir: Path, out_dir: Path,
             "config": config_obj,
             "warmup_prefix": prefix,
             "volume_shares": shares,
+            "tick_intervals": active_ivs,
             "issues": e["issues"],
         })
 
@@ -877,8 +1268,10 @@ def build_outputs(cache_dir: Path, out_dir: Path,
             "warmup_composition": warmup_composition,
         },
         "instruments": profile_instruments,
-        "issues": [i for i in set_issues
-                   if i["code"] == "RZ_INSTRUMENT_SPEC_ABSENT"],
+        "issues": ([i for i in set_issues
+                    if i["code"] in ("RZ_INSTRUMENT_SPEC_ABSENT",
+                                     "RZ_SPEC_UNUSABLE")]
+                   + [dict(i) for i in spec_set_issues]),
     }
     profile["profile_hash"] = hashlib.sha256(
         json.dumps({k: v for k, v in profile.items()
@@ -1053,11 +1446,228 @@ def build_outputs(cache_dir: Path, out_dir: Path,
         "issues": uni_issues,
     }
 
+    selected = _build_selected(
+        universe_spec, uni_is_selected=uni_is_selected,
+        entries=entries, by_symbol=by_symbol,
+        profile_instruments=profile_instruments, out_dir=out_dir,
+        warmup_delta=warmup_delta, set_issues=set_issues,
+        expected_symbols=list(comp[0]) if comp else None,
+        profile_hash=profile["profile_hash"])
+
     return {
         "visual.json": visual,
         "rz_t0.json": profile,
         "universe35.json": universe,
+        "universe_selected.json": selected,
     }
+
+
+def _build_selected(universe_spec, *, uni_is_selected: bool,
+                    entries: list, by_symbol: dict,
+                    profile_instruments: list, out_dir: Path,
+                    warmup_delta: timedelta, set_issues: list,
+                    expected_symbols: Optional[list],
+                    profile_hash: str) -> dict:
+    """Отдельный результат --universe-spec (раздел 2.6, B14).
+
+    Без утверждённого решения (approval_ref) или без спецификации —
+    BLOCKED, pool_id=null; автовыбора A29/B34 нет."""
+    issues: list = []
+    sel: dict = {
+        "schema_version": SPEC_SCHEMA_VERSION,
+        "status": "BLOCKED",
+        "pool_id": None,
+        "approval_ref": None,
+        "exchange": None,
+        "market_type": None,
+        "timeframe": EXPECTED_TIMEFRAME,
+        "price_kind": None,
+        "symbols": [],
+        "expected_symbols": [],
+        "excluded": [],
+        "window": {"start_utc": None, "end_utc": None},
+        "warmup_bars": WARMUP_BARS_REQUIRED,
+        "warmup": {"start_utc": None, "end_utc": None,
+                   "bars": WARMUP_BARS_REQUIRED},
+        "datasets": [],
+        "approval_sha256": None,
+        "spec_sha256": None,
+        "profile_hash": profile_hash,
+        "h004": {"status": "BLOCKED", "reason_codes": [], "shares": {}},
+        "issues": issues,
+    }
+    if not uni_is_selected:
+        issues.append(make_issue(
+            "universe_selected.json", "RZ_UNIVERSE_SPEC_MISSING",
+            "утверждённый --universe-spec схемы 2 не передан: выбор "
+            "A29/B34 не делается автоматически"))
+        return sel
+    if not isinstance(universe_spec, dict) or \
+            universe_spec.get("schema_version") != SPEC_SCHEMA_VERSION:
+        issues.append(make_issue(
+            "universe_selected.json", "RZ_UNIVERSE_SPEC_SCHEMA",
+            "нужна схема 2"))
+        return sel
+    approval = universe_spec.get("approval_ref")
+    pool_id = universe_spec.get("pool_id")
+    if not isinstance(approval, str) or not approval.strip():
+        issues.append(make_issue(
+            "universe_selected.json", "RZ_APPROVAL_MISSING",
+            "approval_ref=null: состав не утверждён владельцем"))
+        return sel
+    if pool_id not in POOLS:
+        issues.append(make_issue(
+            "universe_selected.json", "RZ_POOL_UNKNOWN",
+            f"pool_id={pool_id!r}"))
+        return sel
+    pool = POOLS[pool_id]
+    required = ("exchange", "market_type", "timeframe", "price_kind",
+                "symbols", "window", "warmup_bars")
+    missing = [k for k in required if universe_spec.get(k) is None]
+    if missing:
+        issues.append(make_issue(
+            "universe_selected.json", "RZ_SPEC_FIELD_MISSING",
+            ", ".join(missing)))
+        return sel
+    syms = universe_spec["symbols"]
+    if (not isinstance(syms, list)
+            or any(not isinstance(s, str) for s in syms)
+            or syms != sorted(set(syms))
+            or tuple(syms) != tuple(pool["symbols"])):
+        issues.append(make_issue(
+            "universe_selected.json", "RZ_POOL_COMPOSITION",
+            "состав не совпадает с утверждённым пулом"))
+        return sel
+    if type(universe_spec["warmup_bars"]) is not int or \
+            universe_spec["warmup_bars"] != WARMUP_BARS_REQUIRED:
+        issues.append(make_issue(
+            "universe_selected.json", "RZ_WARMUP_BARS",
+            f"warmup_bars={universe_spec['warmup_bars']!r}, нужно 916"))
+        return sel
+    win = universe_spec.get("window") or {}
+    try:
+        w_start = _parse_utc_z(win.get("start_utc"))
+        w_end = _parse_utc_z(win.get("end_utc"))
+    except ValueError as err:
+        issues.append(make_issue(
+            "universe_selected.json", "RZ_WINDOW_FORMAT", str(err)))
+        return sel
+    if not (w_start < w_end) or \
+            int((w_end - w_start).total_seconds()) % 900 != 0:
+        issues.append(make_issue(
+            "universe_selected.json", "RZ_WINDOW_GRID",
+            "границы окна не на сетке 15m"))
+        return sel
+    if win.get("start_utc") != pool["window"]["start_utc"] or \
+            win.get("end_utc") != pool["window"]["end_utc"]:
+        issues.append(make_issue(
+            "universe_selected.json", "RZ_POOL_WINDOW",
+            "окно не совпадает с решением пула"))
+        return sel
+    sel.update(
+        pool_id=pool_id, approval_ref=approval,
+        exchange=universe_spec["exchange"],
+        market_type=universe_spec["market_type"],
+        timeframe=universe_spec["timeframe"],
+        price_kind=universe_spec["price_kind"],
+        symbols=list(syms), expected_symbols=list(syms),
+        excluded=sorted(set(expected_symbols or ()) - set(syms)),
+        window={"start_utc": win["start_utc"], "end_utc": win["end_utc"]},
+        warmup={"start_utc": iso(w_start - warmup_delta),
+                "end_utc": win["start_utc"],
+                "bars": WARMUP_BARS_REQUIRED},
+        approval_sha256=hashlib.sha256(json.dumps(
+            universe_spec, sort_keys=True, separators=(",", ":"),
+            ensure_ascii=False).encode("utf-8")).hexdigest(),
+        spec_sha256=profile_hash,
+    )
+    n_win = int((w_end - w_start).total_seconds() // 900)
+    datasets: list = []
+    h004_codes: list = []
+    h004_shares: dict = {}
+    for sym in syms:
+        members = by_symbol.get(sym, [])
+        if len(members) != 1:
+            datasets.append({
+                "exchange": sel["exchange"],
+                "market_type": sel["market_type"], "symbol": sym,
+                "timeframe": EXPECTED_TIMEFRAME, "path": None,
+                "manifest_path": None, "file": None, "range": None,
+                "source": None, "price_kind": None, "as_of_utc": None,
+                "gaps": None, "step": None, "volume": None,
+                "status": "BLOCKED",
+                "issues": [make_issue(
+                    sym, "RZ_AMBIGUOUS_SYMBOL" if members
+                    else "RZ_FILE_MISSING",
+                    f"файлов {len(members)}: нужен ровно один")],
+            })
+            h004_codes.append(f"{sym}:RZ_FILE_MISSING")
+            continue
+        e = members[0]
+        m = e["manifest"]
+        if m is None:
+            datasets.append({
+                "exchange": None, "market_type": None, "symbol": sym,
+                "timeframe": EXPECTED_TIMEFRAME,
+                "path": rel_to(e["path"], out_dir), "manifest_path": None,
+                "file": None, "range": None, "source": None,
+                "price_kind": None, "as_of_utc": None, "gaps": None,
+                "step": None, "volume": None, "status": "BLOCKED",
+                "issues": list(e["issues"]),
+            })
+            h004_codes.append(f"{sym}:RZ_MANIFEST_MISSING")
+            continue
+        prof = next((p for p in profile_instruments
+                     if p["symbol"] == m["symbol"]
+                     and p["exchange"] == m["exchange"]
+                     and p["market_type"] == m["market_type"]), None)
+        issue_list = list(e["issues"])
+        if not prof or prof.get("estimated") is not False or \
+                prof.get("tick_source") != "confirmed_spec":
+            issue_list.append(make_issue(
+                str(e["path"].as_posix()), "RZ_TICK_ESTIMATED",
+                "оценочный или неподтверждённый тик не допускается в "
+                "исследовательский набор"))
+        if int(e.get("_warmup_rows", 0)) < WARMUP_BARS_REQUIRED:
+            issue_list.append(make_issue(
+                str(e["path"].as_posix()), "RZ_WARMUP_SHORT",
+                f"строк прогрева {int(e.get('_warmup_rows', 0))} "
+                f"< {WARMUP_BARS_REQUIRED}"))
+        if int(e.get("_window_rows", 0)) != n_win:
+            issue_list.append(make_issue(
+                str(e["path"].as_posix()), "RZ_COVERAGE_SHORT",
+                f"строк окна {int(e.get('_window_rows', 0))} != {n_win}"))
+        tmp_entry = dict(e, issues=issue_list)
+        ds = dataset_entry(
+            tmp_entry, out_dir=out_dir,
+            tick=D(prof["tick_size"]) if prof and prof["tick_size"] else None,
+            tick_source=(prof or {}).get("tick_source") or "unknown",
+            warmup_prefix=(prof or {}).get("warmup_prefix"),
+            estimated=bool((prof or {}).get("estimated")),
+            tick_effective_from=parse_iso(prof["tick_effective_from"])
+            if prof and prof.get("tick_effective_from") else None,
+            vol_kind=(prof or {}).get("volume_kind") or "unavailable",
+            vol_unit=(prof or {}).get("volume_unit"),
+            vol_ref=(prof or {}).get("provenance_ref") or "",
+            shares=(prof or {}).get("volume_shares"))
+        datasets.append(ds)
+        if ds.get("volume") and ds["volume"].get("shares"):
+            h004_shares[sym] = ds["volume"]["shares"]
+        if not ds.get("volume") or ds["volume"]["kind"] != "trades":
+            h004_codes.append(f"{sym}:RZ_VOLUME_KIND_UNPROVEN")
+    set_blocking = [i for i in set_issues if i["severity"] == "blocking"]
+    all_ready = (len(datasets) == len(syms)
+                 and all(d["status"] == "READY" for d in datasets))
+    h004_ready = bool(all_ready and not h004_codes)
+    sel["datasets"] = datasets
+    sel["h004"] = {"status": "READY" if h004_ready else "BLOCKED",
+                   "reason_codes": sorted(set(h004_codes)),
+                   "shares": h004_shares}
+    sel["status"] = "READY" if (not set_blocking and all_ready
+                                and h004_ready) else "BLOCKED"
+    if set_blocking:
+        issues.extend(dict(i) for i in set_blocking)
+    return sel
 
 
 # ------------------------------------------------------------------ CLI
@@ -1077,7 +1687,8 @@ def main(argv: Optional[list] = None) -> int:
                          "создавать из предположений запрещено")
     ap.add_argument("--instrument-spec", default=None,
                     help="локальные свойства инструментов (JSON)")
-    ap.add_argument("--require-ready", choices=("universe35", "visual"),
+    ap.add_argument("--require-ready",
+                    choices=("universe35", "visual", "selected"),
                     default=None,
                     help="ненулевой выход, если набор не READY")
     args = ap.parse_args(argv)
@@ -1090,9 +1701,14 @@ def main(argv: Optional[list] = None) -> int:
     out_dir = Path(args.out_dir)
     universe_spec = load_json_arg(args.universe_spec, "universe-spec")
     instrument_spec = load_json_arg(args.instrument_spec, "instrument-spec")
+    inst_dir = Path(args.instrument_spec).parent \
+        if args.instrument_spec else None
+    uni_dir = Path(args.universe_spec).parent if args.universe_spec else None
 
     outputs = build_outputs(cache_dir, out_dir, universe_spec,
-                            instrument_spec)
+                            instrument_spec,
+                            instrument_spec_dir=inst_dir,
+                            universe_spec_dir=uni_dir)
     # Конфликт с уже сохранённым другим набором -> новый каталог вывода.
     payloads = {}
     for name, obj in outputs.items():
@@ -1116,6 +1732,15 @@ def main(argv: Optional[list] = None) -> int:
     if args.require_ready == "visual":
         if outputs["visual.json"]["status"] != "READY":
             print("RZ_NOT_READY: visual не допущен (см. issues)",
+                  file=sys.stderr)
+            return EXIT_NOT_READY
+    if args.require_ready == "selected":
+        sel = outputs["universe_selected.json"]
+        if sel["status"] != "READY" or \
+                (sel.get("h004") or {}).get("status") != "READY":
+            print("RZ_NOT_READY: universe_selected не допущен "
+                  f"(status={sel['status']}, "
+                  f"h004={(sel.get('h004') or {}).get('status')})",
                   file=sys.stderr)
             return EXIT_NOT_READY
     return EXIT_OK

@@ -152,6 +152,80 @@ def test_config_frozen_and_matrix_defaults():
         assert getattr(CFG, f.name) in allowed, f.name
 
 
+def test_matrix_keys_are_real_fields():
+    """Каждый ключ матрицы 2.2 — реальное поле dataclass; покрытие полей
+    полное (106 полей + tick_size вне матрицы)."""
+    import dataclasses
+    names = {f.name for f in dataclasses.fields(rz.RangeZoneConfig)}
+    assert set(rz.MATRIX_ALLOWED) == names - {"tick_size"}
+    assert len(names) == 107
+
+
+@pytest.mark.parametrize("name,bad,code", [
+    # False == D(0) и True == D(1): bool проходил в слоты Decimal.
+    ("sweep_min_atr", False, "RZ_BAD_VALUE"),
+    ("pullback_frac", False, "RZ_BAD_VALUE"),
+    ("eq_band", False, "RZ_BAD_VALUE"),
+    ("fvg_min_pct", False, "RZ_BAD_VALUE"),
+    ("fvg_min_atr", False, "RZ_BAD_VALUE"),
+    ("min_body_ratio", False, "RZ_BAD_VALUE"),
+    ("sl_buf_atr", False, "RZ_BAD_VALUE"),
+    ("break_buf_atr", False, "RZ_BAD_VALUE"),
+    ("bos_buf_atr", False, "RZ_BAD_VALUE"),
+    ("left_interaction_tol_atr", False, "RZ_BAD_VALUE"),
+    ("anchor_min_fill", False, "RZ_BAD_VALUE"),
+    ("sweep_min_frac", False, "RZ_BAD_VALUE"),
+    ("entry_fill_frac", True, "RZ_BAD_VALUE"),
+    ("entry_fill_frac", False, "RZ_BAD_VALUE"),
+    ("min_rr", True, "RZ_BAD_VALUE"),
+    ("vol_mult", True, "RZ_BAD_VALUE"),
+    ("min_stop_atr", True, "RZ_BAD_VALUE"),
+    ("max_fib_depth", True, "RZ_BAD_VALUE"),
+    ("impulse_atr", True, "RZ_BAD_VALUE"),
+    ("h4_bos_buf_atr", False, "RZ_BAD_VALUE"),
+    # Целые поля ловит строгая проверка типа ещё до матрицы.
+    ("order_ttl", True, "RZ_BAD_TYPE"),
+    ("max_dev_bars", True, "RZ_BAD_TYPE"),
+    # Обязательный Decimal и поля, проверяемые до матрицы.
+    ("tick_size", False, "RZ_DECIMAL_REQUIRED"),
+    ("retest_fill_max", False, "RZ_DECIMAL_REQUIRED"),
+    ("retest_tol_atr", False, "RZ_DECIMAL_REQUIRED"),
+    ("htf_min_completeness", False, "RZ_DECIMAL_REQUIRED"),
+])
+def test_config_rejects_bool_in_decimal_matrix_slots(name, bad, code):
+    """A01: равенство Python не пропускает bool вместо Decimal/целого."""
+    kw = {name: bad} if name == "tick_size" else \
+        {"tick_size": D("0.01"), name: bad}
+    with pytest.raises(ValueError) as ei:
+        rz.RangeZoneConfig(**kw)
+    assert ei.value.args[0] == code
+
+
+# Снятие противоречий 2.1, чтобы штатное значение можно было подставить
+# в одиночку (иначе сработает _validate_contradictions, а не матрица).
+_MATRIX_EXTRA_KW = {
+    ("h1_ob_entry", "reaction_close"): {"entry_mode": "h1_close"},
+    ("entry_mode", "h1_close"): {"h1_ob_entry": "reaction_close"},
+    ("retest_fill_max", D("0.25")): {"retest_tol_atr": D("0")},
+    ("retest_fill_max", D("0.5")): {"retest_tol_atr": D("0")},
+}
+
+
+def test_matrix_all_allowed_values_accepted():
+    """A01 (положительный): строгая проверка типа не отвергает ни одного
+    значения из матрицы 2.2 — валидные типы проходят."""
+    for name, allowed in rz.MATRIX_ALLOWED.items():
+        if name == "tick_size":
+            continue
+        for v in allowed:
+            kw = {name: v}
+            kw.update(_MATRIX_EXTRA_KW.get((name, v), {}))
+            try:
+                rz.RangeZoneConfig(tick_size=D("0.01"), **kw)
+            except ValueError as e:                       # pragma: no cover
+                pytest.fail(f"{name}={v!r} отклонено: {e.args[0]}")
+
+
 # ------------------------------------------------------------ перечисления
 
 def test_enum_values_exact():
@@ -223,15 +297,72 @@ def test_bar_validation():
     assert ei.value.args[0] == "RZ_BAD_INDEX"
 
 
+def test_bar_partial_htf_thresholds():
+    """A01 (2.1 п.3): ниже 95% слотов (D1<92, W1<639) — RZ_HTF_INSUFFICIENT
+    без Bar независимо от флага; границы 92/96 и 639/672 строго."""
+    # 1d: порог 0.95·96 = 91.2 -> 91 отклоняется, 92 принимается.
+    with pytest.raises(ValueError) as ei:
+        _bar(tf=rz.TF.D1, present_15m=91, partial_htf_bucket=True)
+    assert ei.value.args[0] == "RZ_HTF_INSUFFICIENT"
+    # Флаг не спасает ниже порога и не требуется для рассмотрения порога.
+    with pytest.raises(ValueError) as ei:
+        _bar(tf=rz.TF.D1, present_15m=91)
+    assert ei.value.args[0] == "RZ_HTF_INSUFFICIENT"
+    d1_ok = _bar(tf=rz.TF.D1, present_15m=92, partial_htf_bucket=True)
+    assert d1_ok.present_15m == 92 and d1_ok.partial_htf_bucket is True
+    # 96/96 полный: с флагом — ошибка, без флага — норма.
+    _bar(tf=rz.TF.D1, present_15m=96)
+    with pytest.raises(ValueError) as ei:
+        _bar(tf=rz.TF.D1, present_15m=96, partial_htf_bucket=True)
+    assert ei.value.args[0] == "RZ_BAD_SLOT_COUNT"
+    with pytest.raises(ValueError) as ei:
+        _bar(tf=rz.TF.D1, present_15m=97, partial_htf_bucket=True)
+    assert ei.value.args[0] == "RZ_BAD_SLOT_COUNT"
+    # 1w: порог 0.95·672 = 638.4 -> 638 отклоняется, 639 принимается.
+    with pytest.raises(ValueError) as ei:
+        _bar(tf=rz.TF.W1, present_15m=638, partial_htf_bucket=True)
+    assert ei.value.args[0] == "RZ_HTF_INSUFFICIENT"
+    _bar(tf=rz.TF.W1, present_15m=639, partial_htf_bucket=True)
+    _bar(tf=rz.TF.W1, present_15m=672)
+    with pytest.raises(ValueError) as ei:
+        _bar(tf=rz.TF.W1, present_15m=672, partial_htf_bucket=True)
+    assert ei.value.args[0] == "RZ_BAD_SLOT_COUNT"
+    with pytest.raises(ValueError) as ei:
+        _bar(tf=rz.TF.W1, present_15m=673, partial_htf_bucket=True)
+    assert ei.value.args[0] == "RZ_BAD_SLOT_COUNT"
+    # Нижняя граница диапазона счётчика.
+    with pytest.raises(ValueError) as ei:
+        _bar(tf=rz.TF.D1, present_15m=-1, partial_htf_bucket=True)
+    assert ei.value.args[0] == "RZ_BAD_SLOT_COUNT"
+
+
+def test_bar_partial_flag_type_strict():
+    """A01: partial_htf_bucket — строго bool, никаких truthy-значений."""
+    with pytest.raises(ValueError) as ei:
+        _bar(tf=rz.TF.D1, present_15m=95, partial_htf_bucket=1)
+    assert ei.value.args[0] == "RZ_BAD_TYPE"
+    with pytest.raises(ValueError) as ei:
+        _bar(tf=rz.TF.D1, present_15m=95, partial_htf_bucket="yes")
+    assert ei.value.args[0] == "RZ_BAD_TYPE"
+    with pytest.raises(ValueError) as ei:
+        _bar(present_15m=4, partial_htf_bucket="yes")
+    assert ei.value.args[0] == "RZ_BAD_TYPE"
+
+
 def test_naive_datetime_rejected():
     with pytest.raises(ValueError) as ei:
         _bar(open_ts=datetime(2026, 1, 5, 10))     # без tzinfo
     assert ei.value.args[0] == "RZ_NAIVE_TIME"
 
 
+# Индексы слотов 1h нумеруются от 01.01.1970 UTC (2.1 п.5):
+# open(491001) = 2026-01-05 09:00 -> закрытие 10:00.
+IDX_10 = 491001
+
+
 def _stamp(**over):
     base = dict(symbol="BTC/USDT", tf=rz.TF.H1, created_idx=3,
-                observed_idx=10,
+                observed_idx=IDX_10,
                 observed_at_utc=rz.utc(2026, 1, 5, 10),
                 as_of_utc=rz.utc(2026, 1, 5, 10),
                 segment_id="seg", config_hash="abc")
@@ -249,9 +380,45 @@ def test_stamp_ordering():
     assert ei.value.args[0] == "RZ_TIME_ORDER"
 
 
-def test_snapshot_active_requires_eq():
-    snap = dict(symbol="BTC/USDT", tf=rz.TF.H1, created_idx=1,
-                observed_idx=10,
+def test_stamp_index_utc_consistency():
+    """A01 (2.1 п.5): observed_at_utc == open(observed_idx)+duration(tf)
+    <= as_of_utc. Неверный индекс при правильном UTC отклоняется."""
+    _stamp()                               # согласованный случай
+    # 491000 закрывается в 09:00, а запись наблюдалась в 10:00.
+    with pytest.raises(ValueError) as ei:
+        _stamp(observed_idx=491000)
+    assert ei.value.args[0] == "RZ_INDEX_TIME_MISMATCH"
+    # Время наблюдения вне сетки закрытия бара: 10:30 != open+1h.
+    with pytest.raises(ValueError) as ei:
+        _stamp(observed_at_utc=rz.utc(2026, 1, 5, 10, 30),
+               as_of_utc=rz.utc(2026, 1, 5, 11))
+    assert ei.value.args[0] == "RZ_INDEX_TIME_MISMATCH"
+    # Порядок времени проверяется раньше расхождения индекса и времени.
+    with pytest.raises(ValueError) as ei:
+        _stamp(observed_idx=491000, as_of_utc=rz.utc(2026, 1, 5, 9))
+    assert ei.value.args[0] == "RZ_TIME_ORDER"
+    # Неделя нумеруется от 05.01.1970: индекс 0 закрывается 12.01.1970.
+    _stamp(tf=rz.TF.W1, created_idx=0, observed_idx=0,
+           observed_at_utc=rz.utc(1970, 1, 12),
+           as_of_utc=rz.utc(1970, 1, 12))
+    with pytest.raises(ValueError) as ei:
+        _stamp(tf=rz.TF.W1, created_idx=0, observed_idx=1,
+               observed_at_utc=rz.utc(1970, 1, 12),
+               as_of_utc=rz.utc(1970, 1, 12))
+    assert ei.value.args[0] == "RZ_INDEX_TIME_MISMATCH"
+    # created_idx/observed_idx обязаны быть целыми, а не bool.
+    with pytest.raises(ValueError) as ei:
+        _stamp(created_idx=True)
+    assert ei.value.args[0] == "RZ_BAD_INDEX"
+    # Флаг частичной корзины — строго bool.
+    with pytest.raises(ValueError) as ei:
+        _stamp(partial_htf_bucket=1)
+    assert ei.value.args[0] == "RZ_BAD_TYPE"
+
+
+def _snap_kwargs(**over):
+    base = dict(symbol="BTC/USDT", tf=rz.TF.H1, created_idx=1,
+                observed_idx=IDX_10,
                 observed_at_utc=rz.utc(2026, 1, 5, 10),
                 as_of_utc=rz.utc(2026, 1, 5, 10),
                 segment_id="seg", config_hash="abc",
@@ -262,6 +429,16 @@ def test_snapshot_active_requires_eq():
                 left_low_id=None, left_high_id=None,
                 pending_since=3, expires_idx=None, transition=None,
                 cause_id="c1")
+    base.update(over)
+    return base
+
+
+def _snap(**over):
+    return rz.RangeSnapshot(**_snap_kwargs(**over))
+
+
+def test_snapshot_active_requires_eq():
+    snap = _snap_kwargs()
     rz.RangeSnapshot(**snap)
     # Отклонение на один тик в eq -> ошибка.
     with pytest.raises(ValueError) as ei:
@@ -288,20 +465,54 @@ def test_snapshot_active_requires_eq():
     assert ei.value.args[0] == "RZ_BAD_VERSION"
 
 
+def test_snapshot_string_enum_bypass_rejected():
+    """A01: строковые перечисления не обходят проверки через is-сравнение
+    (строка 'ACTIVE' раньше миновала ветвь обязательных полей)."""
+    snap = _snap_kwargs()
+    # Строка вместо RangeState: ветвь ACTIVE не должна срабатывать молча.
+    with pytest.raises(ValueError) as ei:
+        rz.RangeSnapshot(**{**snap, "state": "ACTIVE", "dr_low": None,
+                            "dr_high": None, "eq": None})
+    assert ei.value.args[0] == "RZ_BAD_TYPE"
+    with pytest.raises(ValueError) as ei:
+        rz.RangeSnapshot(**{**snap, "side": "LONG"})
+    assert ei.value.args[0] == "RZ_BAD_TYPE"
+    with pytest.raises(ValueError) as ei:
+        rz.RangeSnapshot(**{**snap, "transition": "CONTACT"})
+    assert ei.value.args[0] == "RZ_BAD_TYPE"
+
+
+def test_snapshot_active_requires_side():
+    """A01 (2.3): ACTIVE без обязательной стороны не допускается;
+    нерабочие состояния могут быть без стороны."""
+    with pytest.raises(ValueError) as ei:
+        _snap(side=None)
+    assert ei.value.args[0] == "RZ_RANGE_SIDE_REQUIRED"
+    seek = _snap(state=rz.RangeState.SEEK, side=None, dr_low=None,
+                 dr_high=None, eq=None, pending_since=None)
+    assert seek.state is rz.RangeState.SEEK and seek.side is None
+
+
+def _zone_kwargs(**over):
+    base = dict(symbol="BTC/USDT", tf=rz.TF.H1, created_idx=1,
+                observed_idx=IDX_10,
+                observed_at_utc=rz.utc(2026, 1, 5, 10),
+                as_of_utc=rz.utc(2026, 1, 5, 10),
+                segment_id="seg", config_hash="abc", zone_id="z1",
+                role_version=1, origin_kind=rz.ZoneKind.OB,
+                zone_kind=rz.ZoneKind.OB, side=rz.Side.LONG,
+                state=rz.ZoneState.ACTIVE, lo=D("104"), hi=D("106"),
+                anchor_ref_ts=rz.utc(2026, 1, 5, 5), source_indices=(1, 2),
+                range_ref=None, first_active_idx=1, expires_idx=121,
+                test_no=0, test_start=None, deviation_start=None,
+                extreme=None, frozen_atr=None, break_run=0, break_idx=None,
+                rearmed=False)
+    base.update(over)
+    return base
+
+
 def test_zone_geometry():
-    z = dict(symbol="BTC/USDT", tf=rz.TF.H1, created_idx=1,
-             observed_idx=10,
-             observed_at_utc=rz.utc(2026, 1, 5, 10),
-             as_of_utc=rz.utc(2026, 1, 5, 10),
-             segment_id="seg", config_hash="abc", zone_id="z1",
-             role_version=1, origin_kind=rz.ZoneKind.OB,
-             zone_kind=rz.ZoneKind.OB, side=rz.Side.LONG,
-             state=rz.ZoneState.ACTIVE, lo=D("104"), hi=D("106"),
-             anchor_ref_ts=rz.utc(2026, 1, 5, 5), source_indices=(1, 2),
-             range_ref=None, first_active_idx=1, expires_idx=121,
-             test_no=0, test_start=None, deviation_start=None,
-             extreme=None, frozen_atr=None, break_run=0, break_idx=None,
-             rearmed=False)
+    z = _zone_kwargs()
     rz.ZoneObject(**z)
     with pytest.raises(ValueError) as ei:
         rz.ZoneObject(**{**z, "lo": D("106"), "hi": D("104")})
@@ -317,9 +528,29 @@ def test_zone_geometry():
     assert ei.value.args[0] == "RZ_BAD_ATR"
 
 
+def test_zone_string_enum_bypass_rejected():
+    """A01: строковые перечисления ZoneObject отклоняются до геометрии
+    (строка 'LEVEL' миновала проверку нулевой ширины через in)."""
+    z = _zone_kwargs()
+    for field_name, s in (("origin_kind", "OB"), ("zone_kind", "OB"),
+                          ("side", "LONG"), ("state", "ACTIVE")):
+        with pytest.raises(ValueError) as ei:
+            rz.ZoneObject(**{**z, field_name: s})
+        assert ei.value.args[0] == "RZ_BAD_TYPE", field_name
+    # Нулевая ширина со строковым kind не должна проходить как LEVEL.
+    with pytest.raises(ValueError) as ei:
+        rz.ZoneObject(**{**z, "zone_kind": "LEVEL",
+                         "lo": D("105"), "hi": D("105")})
+    assert ei.value.args[0] == "RZ_BAD_TYPE"
+    # Строгие типы индексов и счётчиков.
+    with pytest.raises(ValueError) as ei:
+        rz.ZoneObject(**{**z, "first_active_idx": True})
+    assert ei.value.args[0] == "RZ_BAD_TYPE"
+
+
 def test_filter_decision_plan_ref():
     base = dict(symbol="BTC/USDT", tf=rz.TF.H1, created_idx=1,
-                observed_idx=10,
+                observed_idx=IDX_10,
                 observed_at_utc=rz.utc(2026, 1, 5, 10),
                 as_of_utc=rz.utc(2026, 1, 5, 10),
                 segment_id="seg", config_hash="abc",

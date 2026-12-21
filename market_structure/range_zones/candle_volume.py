@@ -160,14 +160,36 @@ class CandleVolumeEvaluator:
         return v_cur / base
 
     @staticmethod
-    def sma_base(volumes: Optional[list], n: int) -> Optional[D]:
-        """Среднее объёмов N свечей, строго предшествующих k."""
-        if volumes is None or len(volumes) < n:
+    def sma_base(volumes: Optional[list], n: int, *,
+                 kinds: Optional[list] = None,
+                 units: Optional[list] = None) -> Optional[D]:
+        """Среднее объёмов N свечей, строго предшествующих k.
+
+        Нужны все N элементов: строго Decimal, конечные и строго
+        положительные (нулевой элемент внутри окна -> UNKNOWN). Если
+        переданы `kinds`/`units`, весь ряд окна обязан быть однотипным и
+        подтверждённым (`trades`/`ticks`); смена типа или единицы внутри
+        окна разрывает базу (UNKNOWN)."""
+        if volumes is None or type(n) is not int or n <= 0 \
+                or len(volumes) < n:
             return None
-        window = volumes[-n:]
-        if any(v is None or not isinstance(v, D) or not v.is_finite()
+        window = list(volumes)[-n:]
+        if any(v is None or type(v) is not D or not v.is_finite() or v <= 0
                for v in window):
             return None
+        if kinds is not None:
+            if len(kinds) < n:
+                return None
+            kw = list(kinds)[-n:]
+            if any(k not in ("trades", "ticks") for k in kw) or \
+                    len(set(kw)) != 1:
+                return None
+        if units is not None:
+            if len(units) < n:
+                return None
+            uw = list(units)[-n:]
+            if any(u is None for u in uw) or len(set(uw)) != 1:
+                return None
         total = sum(window, D(0))
         if total <= 0:
             return None
@@ -188,9 +210,11 @@ class CandleVolumeEvaluator:
                 return None
             return vol_vs_sma > mult
         if mode == "both":
-            if vol_vs_prev is None or vol_vs_sma is None:
-                return None
-            return vol_vs_prev > mult and vol_vs_sma > mult
+            # Ложь одного условия достаточна для отказа даже при
+            # неизвестном втором (False AND UNKNOWN = False) (A10).
+            a = None if vol_vs_prev is None else vol_vs_prev > mult
+            b = None if vol_vs_sma is None else vol_vs_sma > mult
+            return tri_and(a, b, True)
         raise ValueError("RZ_BAD_VOLUME_MODE")
 
     def exhaustion(self, vol_vs_sma: Optional[D],
@@ -255,16 +279,27 @@ class CandleVolumeEvaluator:
 
     def evaluate(self, prev: Bar, cur: Bar, side: Side, *,
                  vol_base_prev: Optional[D] = None,
-                 vol_base_sma: Optional[D] = None) -> dict:
+                 vol_base_sma: Optional[D] = None,
+                 vol_kind: Optional[str] = None) -> dict:
         """Полный набор признаков пары (p, k). Сам по себе ничего не
         блокирует; решение об ожидании за вызывающей стороной (wait_one).
-        """
+
+        Объёмные числа используются только при подтверждённом типе
+        (`trades`/`ticks`) совпадающем с конфигурацией; при `unavailable`
+        или смене типа объёма сравнения дают UNKNOWN (A10)."""
         comps = self.shape_evidence(prev, cur, side)
         br = self.body_ratio(cur)
         wr = self.wick_ratio(cur)
         third = self.close_in_third(cur, side)
-        vs_prev = self.volume_vs_prev(cur.v, vol_base_prev)
-        vs_sma = self.volume_vs_sma(cur.v, vol_base_sma)
+        kind = vol_kind if vol_kind is not None else self.cfg.volume_kind
+        usable = (kind in ("trades", "ticks")
+                  and (vol_kind is None or vol_kind == self.cfg.volume_kind))
+        if usable:
+            vs_prev = self.volume_vs_prev(cur.v, vol_base_prev)
+            vs_sma = self.volume_vs_sma(cur.v, vol_base_sma)
+        else:
+            vs_prev = None
+            vs_sma = None
         volume_ok = self.volume_rule(self.cfg.volume_mode, vs_prev, vs_sma)
         shape = self.evidence_by_mode(self.cfg.engulf_mode, comps)
         return {
@@ -284,7 +319,51 @@ class CandleVolumeEvaluator:
             "climax": self.exhaustion(vs_sma, br, wr),
         }
 
-    @staticmethod
-    def wait_one(features: dict, key: str) -> Optional[bool]:
-        """Правило wait_one: None -> отложить решение на одно закрытие."""
-        return features.get(key)
+    def wait_one(self, features: dict, key: str, *,
+                 cur_bar: Optional[Bar] = None,
+                 next_bar: Optional[Bar] = None,
+                 side: Optional[Side] = None,
+                 vol_vs_sma: Optional[D] = None,
+                 structure_ok: Optional[bool] = None,
+                 deadline_ok: bool = True,
+                 is_ict: bool = False) -> Optional[bool]:
+        """Правило wait_one при всплеске (3.5/A10).
+
+        Известное значение возвращается как есть. Неизвестное (None)
+        может дождаться только k+1 того же ТФ и только для нового
+        сценария (исходный ICT не переносится): требуется C[k+1]>H[k]
+        для LONG либо C[k+1]<L[k] для SHORT, направленное тело не ниже
+        min_body_ratio, выбранное сравнение объёма на k+1 и живая
+        структура. Срок не продлевается; False — отказ, None — UNKNOWN."""
+        val = features.get(key) if isinstance(features, dict) else None
+        if val is not None:
+            return val
+        if is_ict:
+            return None                       # ICT не переносится
+        if cur_bar is None or next_bar is None or side is None:
+            return None
+        if next_bar.tf != cur_bar.tf or next_bar.idx != cur_bar.idx + 1:
+            return None                       # только k+1 того же ТФ
+        if not deadline_ok:
+            return False                      # срок не продлевается
+        close_ok = (next_bar.c > cur_bar.h) if side is Side.LONG \
+            else (next_bar.c < cur_bar.l)
+        directed = (next_bar.c > next_bar.o) if side is Side.LONG \
+            else (next_bar.c < next_bar.o)
+        rng = next_bar.h - next_bar.l
+        if not directed or rng <= 0:
+            body_ok = False
+        else:
+            body_ok = (abs(next_bar.c - next_bar.o) / rng) \
+                >= self.cfg.min_body_ratio
+        # Выбранное сравнение объёма на k+1; off — без требования объёма.
+        if self.cfg.volume_mode == "off":
+            vol_ok: Optional[bool] = True
+        elif self.cfg.volume_kind not in ("trades", "ticks"):
+            vol_ok = None
+        else:
+            vs_prev = self.volume_vs_prev(next_bar.v, cur_bar.v)
+            vol_ok = self.volume_rule(self.cfg.volume_mode, vs_prev,
+                                      vol_vs_sma)
+        geom = tri_and(close_ok, body_ok, vol_ok)
+        return tri_and(geom, structure_ok, True)

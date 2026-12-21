@@ -52,6 +52,15 @@ CFG_SMA = rz.RangeZoneConfig(tick_size=TICK, volume_mode="sma")
 CFG_BOTH = rz.RangeZoneConfig(tick_size=TICK, volume_mode="both")
 CFG_OFF = rz.RangeZoneConfig(tick_size=TICK, volume_mode="off")
 CFG_THIRD = rz.RangeZoneConfig(tick_size=TICK, close_third=True)
+# Подтверждённый тип объёма (A10): положительные сравнения — только с
+# явно заданным подтверждённым источником trades/ticks.
+CFG_VOL = rz.RangeZoneConfig(tick_size=TICK, volume_kind="trades")
+CFG_SMA_VOL = rz.RangeZoneConfig(tick_size=TICK, volume_mode="sma",
+                                 volume_kind="trades")
+CFG_BOTH_VOL = rz.RangeZoneConfig(tick_size=TICK, volume_mode="both",
+                                  volume_kind="trades")
+CFG_OFF_VOL = rz.RangeZoneConfig(tick_size=TICK, volume_mode="off",
+                                 volume_kind="trades")
 BASE = rz.utc(2026, 1, 5, 0, 0)
 
 
@@ -59,7 +68,7 @@ def bar(idx, o, h, l, c, v="10"):
     return rz.Bar(symbol="BTC/USDT", tf=rz.TF.H1, idx=idx,
                   open_ts=BASE + timedelta(hours=int(idx)),
                   o=D(str(o)), h=D(str(h)), l=D(str(l)), c=D(str(c)),
-                  v=D(str(v)), present_15m=4)
+                  v=D(str(v)) if v is not None else None, present_15m=4)
 
 
 def ev(cfg=CFG):
@@ -78,10 +87,11 @@ def test_control_equality_v150_previous_vs_sma():
     assert e.volume_rule("previous", vs_prev, None) is False
     assert ev(CFG_SMA).volume_rule("sma", None, vs_sma) is True
     # Тот же результат из evaluate: пары (p, k) достаточно.
-    feats = ev(CFG_SMA).evaluate(bar(1, 101, 104, 98, 99, v="100"),
-                                 bar(2, 99, 103, 98, 102, v="150"),
-                                 rz.Side.LONG,
-                                 vol_base_prev=D("100"), vol_base_sma=D("80"))
+    feats = ev(CFG_SMA_VOL).evaluate(bar(1, 101, 104, 98, 99, v="100"),
+                                     bar(2, 99, 103, 98, 102, v="150"),
+                                     rz.Side.LONG,
+                                     vol_base_prev=D("100"),
+                                     vol_base_sma=D("80"))
     assert feats["vol_vs_prev"] == D("1.5")
     assert feats["vol_vs_sma"] == D("1.875")
     assert feats["volume_engulf_confirm"] is True
@@ -154,15 +164,16 @@ def test_unknown_base_gives_none():
     assert e.volume_rule("both", None, D("2")) is None
     assert e.volume_rule("both", D("2"), None) is None
     # Обе базы неизвестны в evaluate -> подтверждение отложено.
-    feats = e.evaluate(bar(1, 101, 104, 98, 99),
-                       bar(2, 99, 103, 98, 102), rz.Side.LONG)
+    feats = ev(CFG_VOL).evaluate(bar(1, 101, 104, 98, 99),
+                                 bar(2, 99, 103, 98, 102), rz.Side.LONG)
     assert feats["vol_vs_prev"] is None
     assert feats["volume_engulf_confirm"] is None
 
 
 def test_sma_base_missing_history():
-    """N=8: нужны все 8 предшествующих свечей; пропуск/нулевой итог/не-Decimal
-    -> None (UNKNOWN)."""
+    """N=8: нужны все 8 предшествующих свечей; пропуск/нулевой элемент
+    внутри окна/не-Decimal/нулевой итог -> None (UNKNOWN); смена типа
+    объёма или единицы внутри окна разрывает базу (A10)."""
     full = [D("80")] * 8
     assert rz.CandleVolumeEvaluator.sma_base(full, 8) == D("80")
     assert rz.CandleVolumeEvaluator.sma_base(full[:7], 8) is None
@@ -170,11 +181,25 @@ def test_sma_base_missing_history():
     assert rz.CandleVolumeEvaluator.sma_base([D("70")] * 7 + [None],
                                              8) is None
     assert rz.CandleVolumeEvaluator.sma_base([D("0")] * 8, 8) is None
+    # Нулевой компонент ВНУТРИ окна тоже даёт UNKNOWN (не среднее).
+    assert rz.CandleVolumeEvaluator.sma_base(
+        [D("80")] * 7 + [D("0")], 8) is None
     # Смена типа внутри окна запрещает сравнение.
     assert rz.CandleVolumeEvaluator.sma_base([80] * 8, 8) is None
     # Окно возвращает среднее по последним N элементам.
     hist = [D("60")] * 4 + [D("100")] * 4
     assert rz.CandleVolumeEvaluator.sma_base(hist, 8) == D("80")
+    # Подтверждённый однотипный источник и единица на всём окне.
+    assert rz.CandleVolumeEvaluator.sma_base(
+        full, 8, kinds=["trades"] * 8) == D("80")
+    assert rz.CandleVolumeEvaluator.sma_base(
+        full, 8, kinds=["trades"] * 7 + ["ticks"]) is None
+    assert rz.CandleVolumeEvaluator.sma_base(
+        full, 8, kinds=["trades"] * 7 + ["unavailable"]) is None
+    assert rz.CandleVolumeEvaluator.sma_base(
+        full, 8, units=["base"] * 8) == D("80")
+    assert rz.CandleVolumeEvaluator.sma_base(
+        full, 8, units=["base"] * 7 + ["quote"]) is None
 
 
 # --------------------------------------------- трёхзначные таблицы all3/any3
@@ -399,24 +424,154 @@ def test_both_mode_requires_both_strict_exceedances():
 
 # ------------------------------------------------------- wait_one и оценка
 
-def test_wait_one_postpones_unknown():
-    """wait_one: None -> решение откладывается на одно закрытие."""
-    e = ev(CFG_OFF)
+def test_wait_one_known_feature_returns_as_is():
+    """wait_one: известное значение возвращается как есть; отсутствующий
+    ключ — None (отложено, не False)."""
+    e = ev(CFG_OFF_VOL)
     feats = e.evaluate(bar(1, 101, 104, 98, 99),
                        bar(2, 99, 103, 98, 102), rz.Side.LONG)
     assert feats["volume_engulf_confirm"] is None
-    assert rz.CandleVolumeEvaluator.wait_one(feats,
-                                             "volume_engulf_confirm") is None
-    # Известное значение возвращается как есть.
-    assert rz.CandleVolumeEvaluator.wait_one(feats, "polarity") is True
-    # Отсутствующий ключ -> None (тоже отложено, не False).
-    assert rz.CandleVolumeEvaluator.wait_one(feats, "no_such_key") is None
+    assert e.wait_one(feats, "polarity") is True
+    assert e.wait_one(feats, "no_such_key") is None
+
+
+def test_wait_one_k_plus_1_geometry_volume_structure():
+    """A10 (3.5): при всплеске перенос только на k+1 того же ТФ: для LONG
+    C[k+1]>H[k], направленное тело не меньше min_body_ratio, выбранное
+    сравнение объёма на k+1 и живая структура; противоположность свечей
+    k повторно не требуется."""
+    e = ev(CFG_VOL)                      # previous, mult=1.5, mbr=0.5
+    prev = bar(1, 101, 104, 98, 99, v="100")
+    cur = bar(2, 99, 103, 98, 102, v="100")     # H[k]=103, L[k]=98
+    # Неизвестный первичный признак -> перенос на k+1.
+    feats = e.evaluate(prev, cur, rz.Side.LONG)
+    assert feats["volume_engulf_confirm"] is None
+    # Успех k+1: C=104.5 > H[k]=103; тело 2.0/3.0=0.667>=0.5; V 170/100.
+    nxt = bar(3, 102.5, 105, 102, 104.5, v="170")
+    assert e.wait_one(feats, "volume_engulf_confirm", cur_bar=cur,
+                      next_bar=nxt, side=rz.Side.LONG,
+                      structure_ok=True, deadline_ok=True) is True
+    # Отказ по закрытию: C[k+1] == H[k] — равенство не проходит.
+    eq_close = bar(3, 102.5, 103.5, 102, 103, v="170")
+    assert e.wait_one(feats, "volume_engulf_confirm", cur_bar=cur,
+                      next_bar=eq_close, side=rz.Side.LONG,
+                      structure_ok=True) is False
+    # Отказ по телу: малое направленное тело (0.1/0.7 < 0.5).
+    small_body = bar(3, 104.4, 105, 104.3, 104.5, v="170")
+    assert e.wait_one(feats, "volume_engulf_confirm", cur_bar=cur,
+                      next_bar=small_body, side=rz.Side.LONG,
+                      structure_ok=True) is False
+    # Отказ по объёму: V=110 -> 1.1 <= 1.5.
+    low_vol = bar(3, 102.5, 105, 102, 104.5, v="110")
+    assert e.wait_one(feats, "volume_engulf_confirm", cur_bar=cur,
+                      next_bar=low_vol, side=rz.Side.LONG,
+                      structure_ok=True) is False
+    # Отказ структуры и просрочки (срок не продлевается).
+    assert e.wait_one(feats, "volume_engulf_confirm", cur_bar=cur,
+                      next_bar=nxt, side=rz.Side.LONG,
+                      structure_ok=False) is False
+    assert e.wait_one(feats, "volume_engulf_confirm", cur_bar=cur,
+                      next_bar=nxt, side=rz.Side.LONG,
+                      structure_ok=True, deadline_ok=False) is False
+    # Неизвестный компонент (структура или объём) -> UNKNOWN.
+    assert e.wait_one(feats, "volume_engulf_confirm", cur_bar=cur,
+                      next_bar=nxt, side=rz.Side.LONG,
+                      structure_ok=None) is None
+    no_vol = bar(3, 102.5, 105, 102, 104.5, v=None)
+    assert e.wait_one(feats, "volume_engulf_confirm", cur_bar=cur,
+                      next_bar=no_vol, side=rz.Side.LONG,
+                      structure_ok=True) is None
+    # Не тот бар (не k+1) -> перенос недействителен (None).
+    far = bar(4, 102.5, 105, 102, 104.5, v="170")
+    assert e.wait_one(feats, "volume_engulf_confirm", cur_bar=cur,
+                      next_bar=far, side=rz.Side.LONG,
+                      structure_ok=True) is None
+    # Исходный ICT не переносится даже при идеальном k+1.
+    assert e.wait_one(feats, "volume_engulf_confirm", cur_bar=cur,
+                      next_bar=nxt, side=rz.Side.LONG,
+                      structure_ok=True, is_ict=True) is None
+    # SHORT-зеркало: C[k+1] < L[k]; геометрия k (P, body_engulf, тело)
+    # истинна, объём k неизвестен -> перенос на k+1.
+    prev_s = bar(1, 100.5, 102, 100, 101.5, v="100")    # бычья
+    cur_s = bar(2, 102, 102.5, 99, 99.5, v="100")       # медвежья, L[k]=99
+    feats_s = e.evaluate(prev_s, cur_s, rz.Side.SHORT)
+    assert feats_s["volume_engulf_confirm"] is None
+    nxt_s = bar(3, 99.1, 99.2, 97.9, 98, v="170")       # C=98 < L[k]=99
+    assert e.wait_one(feats_s, "volume_engulf_confirm", cur_bar=cur_s,
+                      next_bar=nxt_s, side=rz.Side.SHORT,
+                      structure_ok=True) is True
+
+
+def test_wait_one_off_uses_geometry_only():
+    """A10: при volume_mode=off объёмное сравнение не требуется и
+    кульминация отключена — перенос оценивается по геометрии k+1."""
+    e = ev(CFG_OFF_VOL)
+    prev = bar(1, 101, 104, 98, 99, v="100")
+    cur = bar(2, 99, 103, 98, 102, v="100")
+    feats = e.evaluate(prev, cur, rz.Side.LONG, vol_base_prev=D("100"),
+                       vol_base_sma=D("80"))
+    assert feats["volume_engulf_confirm"] is None
+    assert feats["climax"] is None
+    # Тело достаточно, объём не проверяется (даже отсутствует).
+    nxt = bar(3, 102.5, 105, 102, 104.5, v=None)
+    assert e.wait_one(feats, "volume_engulf_confirm", cur_bar=cur,
+                      next_bar=nxt, side=rz.Side.LONG,
+                      structure_ok=True) is True
+
+
+def test_unavailable_and_kind_change_give_unknown():
+    """A10: при volume_kind=unavailable числа объёма не используются
+    (UNKNOWN); смена типа объёма против конфигурации — тоже UNKNOWN."""
+    prev = bar(1, 101, 104, 98, 99, v="100")
+    cur = bar(2, 99, 103, 98, 102, v="170")
+    # Базовый CFG: volume_kind="unavailable", числа переданы — не берём.
+    feats = ev(CFG).evaluate(prev, cur, rz.Side.LONG,
+                             vol_base_prev=D("100"),
+                             vol_base_sma=D("80"))
+    assert feats["vol_vs_prev"] is None
+    assert feats["vol_vs_sma"] is None
+    assert feats["volume_engulf_confirm"] is None
+    # Кульминация: пик объёма неизвестен, но форма False -> False.
+    assert feats["climax"] is False
+    # С неизвестной формой (доджи-диапазон) climax остаётся UNKNOWN.
+    flat = ev(CFG).evaluate(prev, bar(2, 100, 100, 100, 100),
+                            rz.Side.LONG)
+    assert flat["climax"] is None
+    # Геометрия независимо сохранена.
+    assert feats["polarity"] is True and feats["body_engulf"] is True
+    # Смена типа объёма (ticks вместо trades из конфигурации) -> UNKNOWN.
+    feats2 = ev(CFG_VOL).evaluate(prev, cur, rz.Side.LONG,
+                                  vol_base_prev=D("100"),
+                                  vol_base_sma=D("80"), vol_kind="ticks")
+    assert feats2["vol_vs_prev"] is None
+    assert feats2["vol_vs_sma"] is None
+    assert feats2["volume_engulf_confirm"] is None
+    # Совпавший подтверждённый тип — числа используются.
+    feats3 = ev(CFG_VOL).evaluate(prev, cur, rz.Side.LONG,
+                                  vol_base_prev=D("100"),
+                                  vol_base_sma=D("80"), vol_kind="trades")
+    assert feats3["vol_vs_prev"] == D("1.7")
+    assert feats3["volume_engulf_confirm"] is True
+
+
+def test_both_false_and_unknown_is_false():
+    """A10: в both ложь одного условия достаточна для отказа даже при
+    неизвестном втором (False AND UNKNOWN = False)."""
+    e = ev(CFG_BOTH_VOL)
+    # previous ложь (1.4 <= 1.5), sma неизвестна -> False (не None).
+    assert e.volume_rule("both", D("1.4"), None) is False
+    assert e.volume_rule("both", None, D("1.4")) is False
+    # Известная истина при неизвестном втором -> None (отложено).
+    assert e.volume_rule("both", D("1.6"), None) is None
+    assert e.volume_rule("both", None, D("1.6")) is None
+    # Оба истинны -> True.
+    assert e.volume_rule("both", D("1.6"), D("1.6")) is True
 
 
 def test_evaluate_is_pairwise_and_deterministic():
     """Признаки считаются только по паре (p, k): повторный вызов с теми же
     входами даёт тот же словарь; будущая свеча в API не передаётся."""
-    e = ev()
+    e = ev(CFG_VOL)
     prev = bar(1, 101, 104, 98, 99, v="100")    # медвежья
     cur = bar(2, 99, 103, 98, 102, v="170")     # бычья
     f1 = e.evaluate(prev, cur, rz.Side.LONG, vol_base_prev=D("100"),

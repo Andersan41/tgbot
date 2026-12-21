@@ -1,0 +1,890 @@
+{
+  "algorithm_version": "rz_t0b_closeflow_h4_1",
+  "counts": {
+    "selected": 15,
+    "shortages": []
+  },
+  "events": [
+    {
+      "anchor_ref_ts": "2023-08-28T04:00:00Z",
+      "as_of_utc": "2023-08-28T16:00:00Z",
+      "bos_idx": 117583,
+      "bounds_before": {
+        "dr_high": "25994.8",
+        "dr_low": "25853.5",
+        "eq": null,
+        "version": 5
+      },
+      "cause": "dr--5",
+      "cause_id": "07c070ce824c9d90573c98d4bc6cee69e135da842adbd6158d7fba6b89d89746",
+      "cause_ids": [
+        "07c070ce824c9d90573c98d4bc6cee69e135da842adbd6158d7fba6b89d89746",
+        "dr--5"
+      ],
+      "created_idx": 117583,
+      "detail": "active",
+      "dr_break_mode": "immediate",
+      "dr_high": "25994.8",
+      "dr_low": "25853.5",
+      "entry_allowed_from_utc": "2023-08-28T16:00:00Z",
+      "eq": "25924.15",
+      "ev_kind": "CONTACT",
+      "event_id": "7ed57454622214781a63bb9987808dc139c1e629b327b15ee8751609a2021905",
+      "fill_bucket": null,
+      "fill_pct": null,
+      "htf_quality": {
+        "d1": {
+          "partial": false,
+          "quality": "FULL",
+          "start_utc": "2023-08-27T00:00:00Z"
+        },
+        "w1": {
+          "partial": false,
+          "quality": "FULL",
+          "start_utc": "2023-08-21T00:00:00Z"
+        }
+      },
+      "kind": "plain_dr",
+      "observed_at_utc": "2023-08-28T16:00:00Z",
+      "observed_idx": 117585,
+      "range_id": "",
+      "reason_code": "active",
+      "role_version": 5,
+      "segment_id": "seg",
+      "side": "SHORT",
+      "state": "ACTIVE",
+      "state_after": "ACTIVE",
+      "state_before": "PENDING_STRETCH",
+      "symbol": "BTC/USDT",
+      "test_no": null,
+      "tf": "H4",
+      "tick": "0.1",
+      "tick_source": "warmup_min_delta",
+      "version": 5,
+      "zone_id": null
+    },
+    {
+      "anchor_ref_ts": "2023-09-14T12:00:00Z",
+      "as_of_utc": "2023-09-15T12:00:00Z",
+      "bos_idx": 117687,
+      "bounds_before": {
+        "dr_high": "26880.0",
+        "dr_low": "26530.2",
+        "eq": "26705.1",
+        "version": 18
+      },
+      "cause": "st--RANGE_INVALIDATED-117692",
+      "cause_id": "74f6d79ccbd0df6562161050ae2bdbb57d1595f2e60c6dc2c738c206f442ceeb",
+      "cause_ids": [
+        "74f6d79ccbd0df6562161050ae2bdbb57d1595f2e60c6dc2c738c206f442ceeb",
+        "st--RANGE_INVALIDATED-117692"
+      ],
+      "created_idx": 117687,
+      "detail": "close_below",
+      "dr_break_mode": "immediate",
+      "dr_high": "26880.0",
+      "dr_low": "26530.2",
+      "eq": "26705.1",
+      "ev_kind": "RANGE_INVALIDATED",
+      "event_id": "31aa4f6d00f914be9330d98be8d16e30b8736f6393b7e32d94734bc75dc82474",
+      "fill_bucket": null,
+      "fill_pct": null,
+      "htf_quality": {
+        "d1": {
+          "partial": false,
+          "quality": "FULL",
+          "start_utc": "2023-09-14T00:00:00Z"
+        },
+        "w1": {
+          "partial": false,
+          "quality": "FULL",
+          "start_utc": "2023-09-04T00:00:00Z"
+        }
+      },
+      "kind": "stretch_or_break",
+      "observed_at_utc": "2023-09-15T12:00:00Z",
+      "observed_idx": 117692,
+      "range_id": "",
+      "reason_code": "close_below",
+      "role_version": 19,
+      "segment_id": "seg",
+      "side": "LONG",
+      "state": "RANGE_INVALIDATED",
+      "state_after": "RANGE_INVALIDATED",
+      "state_before": "ACTIVE",
+      "symbol": "BTC/USDT",
+      "test_no": null,
+      "tf": "H4",
+      "tick": "0.1",
+      "tick_source": "warmup_min_delta",
+      "version": 19,
+      "zone_id": null
+    },
+    {
+      "anchor_ref_ts": null,
+      "as_of_utc": "2023-10-03T00:00:00Z",
+      "cause": "cz-0eaa90add038eefb63e01a83d7889e27a467e402f587db40e1ba559e85247e9c-da845741807b97d8ff9b1f6f567fc67d573c60496b78bff09e17a64bba2c203f",
+      "cause_ids": [
+        "",
+        "cz-0eaa90add038eefb63e01a83d7889e27a467e402f587db40e1ba559e85247e9c-da845741807b97d8ff9b1f6f567fc67d573c60496b78bff09e17a64bba2c203f"
+      ],
+      "created_idx": 117797,
+      "entry_allowed_from_utc": "2023-10-03T00:00:00Z",
+      "event_id": "e9184ab32871793f417ec720286ef0385f37a36ac8e225a35de83045dfc5fc20",
+      "fill_bucket": null,
+      "fill_pct": null,
+      "htf_quality": {
+        "d1": {
+          "partial": false,
+          "quality": "FULL",
+          "start_utc": "2023-10-02T00:00:00Z"
+        },
+        "w1": {
+          "partial": false,
+          "quality": "FULL",
+          "start_utc": "2023-09-25T00:00:00Z"
+        }
+      },
+      "kind": "coinciding_zones",
+      "observed_at_utc": "2023-10-03T00:00:00Z",
+      "observed_idx": 117797,
+      "range_id": null,
+      "reason_code": null,
+      "role_version": null,
+      "segment_id": "seg",
+      "state": null,
+      "symbol": "BTC/USDT",
+      "test_no": null,
+      "tf": "H4",
+      "tick": "0.1",
+      "tick_source": "warmup_min_delta",
+      "version": null,
+      "zone_id": null,
+      "zones": [
+        {
+          "avail_ts": "2023-10-03T00:00:00Z",
+          "created_idx": 117797,
+          "hi": "28428.2",
+          "kind": "OB",
+          "lo": "27880.0",
+          "role_version": 1,
+          "side": "SHORT",
+          "state": "ACTIVE",
+          "zone_id": "0eaa90add038eefb63e01a83d7889e27a467e402f587db40e1ba559e85247e9c"
+        },
+        {
+          "avail_ts": "2023-10-02T20:00:00Z",
+          "created_idx": 117796,
+          "hi": "28177.0",
+          "kind": "FVG",
+          "lo": "28115.0",
+          "role_version": 1,
+          "side": "SHORT",
+          "state": "WAIT_EXIT",
+          "zone_id": "da845741807b97d8ff9b1f6f567fc67d573c60496b78bff09e17a64bba2c203f"
+        }
+      ]
+    },
+    {
+      "after": "SWEPT_AND_RECLAIMED",
+      "anchor_ref_ts": null,
+      "as_of_utc": "2023-10-20T04:00:00Z",
+      "before": "ACTIVE",
+      "break_idx": null,
+      "cause": "ze-792736f0bf82cb3b931d89e031ba86b3056811ad8e6af34eb3acd829bc0b75a4-DEVIATION_RECLAIM-117900",
+      "cause_ids": [
+        "",
+        "ze-792736f0bf82cb3b931d89e031ba86b3056811ad8e6af34eb3acd829bc0b75a4-DEVIATION_RECLAIM-117900"
+      ],
+      "created_idx": 117900,
+      "entry_allowed_from_utc": "2023-10-20T04:00:00Z",
+      "event_id": "42cdb965e7a058b6307e226dce1dff182c1f15becd3e3b01e123a61df59f6e81",
+      "extreme": "28560.0",
+      "fill_bucket": "DEVIATION",
+      "fill_pct": "1.062705187130663164806303349",
+      "first_contact_idx": 117900,
+      "htf_quality": {
+        "d1": {
+          "partial": false,
+          "quality": "FULL",
+          "start_utc": "2023-10-19T00:00:00Z"
+        },
+        "w1": {
+          "partial": false,
+          "quality": "FULL",
+          "start_utc": "2023-10-09T00:00:00Z"
+        }
+      },
+      "interaction_type": "DEVIATION_RECLAIM",
+      "kind": "deviation_reclaim",
+      "observed_at_utc": "2023-10-20T04:00:00Z",
+      "observed_idx": 117900,
+      "range_id": null,
+      "reason_code": "DEVIATION_RECLAIM",
+      "role_version": 1,
+      "segment_id": "seg",
+      "side": "LONG",
+      "state": "SWEPT_AND_RECLAIMED",
+      "symbol": "BTC/USDT",
+      "test_no": 1,
+      "tf": "H4",
+      "tick": "0.1",
+      "tick_source": "warmup_min_delta",
+      "version": null,
+      "x2": null,
+      "zone_hi": "28883.7",
+      "zone_id": "792736f0bf82cb3b931d89e031ba86b3056811ad8e6af34eb3acd829bc0b75a4",
+      "zone_kind": "OB",
+      "zone_lo": "28579.1"
+    },
+    {
+      "after": "FLIP_RETESTED",
+      "anchor_ref_ts": null,
+      "as_of_utc": "2023-11-06T00:00:00Z",
+      "before": "FLIP_ACTIVE",
+      "break_idx": 117979,
+      "cause": "ze-64d2071f0ed1d34346bca2925e4c2a0425575b2e8dbf369382f8511bb0dd3a82-FLIP_RETESTED-118001",
+      "cause_ids": [
+        "",
+        "ze-64d2071f0ed1d34346bca2925e4c2a0425575b2e8dbf369382f8511bb0dd3a82-FLIP_RETESTED-118001"
+      ],
+      "created_idx": 118001,
+      "entry_allowed_from_utc": "2023-11-06T00:00:00Z",
+      "event_id": "5cab4a597cae0cd8179a1014698e6d8a4a8e58c3d4f091d95ce04d365d4fcd68",
+      "extreme": "34356.0",
+      "fill_bucket": "CE_50",
+      "fill_pct": "0.8684981684981684981684981685",
+      "first_contact_idx": 118001,
+      "htf_quality": {
+        "d1": {
+          "partial": false,
+          "quality": "FULL",
+          "start_utc": "2023-11-05T00:00:00Z"
+        },
+        "w1": {
+          "partial": false,
+          "quality": "FULL",
+          "start_utc": "2023-10-30T00:00:00Z"
+        }
+      },
+      "interaction_type": "BREAK_AND_RETEST",
+      "kind": "break_retest",
+      "observed_at_utc": "2023-11-06T00:00:00Z",
+      "observed_idx": 118001,
+      "range_id": null,
+      "reason_code": "FLIP_RETESTED",
+      "role_version": 2,
+      "segment_id": "seg",
+      "side": "LONG",
+      "state": "FLIP_RETESTED",
+      "symbol": "BTC/USDT",
+      "test_no": 4,
+      "tf": "H4",
+      "tick": "0.1",
+      "tick_source": "warmup_min_delta",
+      "version": null,
+      "x2": null,
+      "zone_hi": "34593.1",
+      "zone_id": "64d2071f0ed1d34346bca2925e4c2a0425575b2e8dbf369382f8511bb0dd3a82",
+      "zone_kind": "OB",
+      "zone_lo": "34320.1"
+    },
+    {
+      "anchor_ref_ts": "2023-08-28T04:00:00Z",
+      "as_of_utc": "2023-08-28T16:00:00Z",
+      "bos_idx": 117583,
+      "bounds_before": {
+        "dr_high": "1642.91",
+        "dr_low": "1618.0",
+        "eq": null,
+        "version": 3
+      },
+      "cause": "dr--3",
+      "cause_id": "07c070ce824c9d90573c98d4bc6cee69e135da842adbd6158d7fba6b89d89746",
+      "cause_ids": [
+        "07c070ce824c9d90573c98d4bc6cee69e135da842adbd6158d7fba6b89d89746",
+        "dr--3"
+      ],
+      "created_idx": 117583,
+      "detail": "active",
+      "dr_break_mode": "immediate",
+      "dr_high": "1642.91",
+      "dr_low": "1618.0",
+      "entry_allowed_from_utc": "2023-08-28T16:00:00Z",
+      "eq": "1630.455",
+      "ev_kind": "CONTACT",
+      "event_id": "8ad538b16fe9b013ee9368853a264afb52b75747702c651c15e21a2277537e37",
+      "fill_bucket": null,
+      "fill_pct": null,
+      "htf_quality": {
+        "d1": {
+          "partial": false,
+          "quality": "FULL",
+          "start_utc": "2023-08-27T00:00:00Z"
+        },
+        "w1": {
+          "partial": false,
+          "quality": "FULL",
+          "start_utc": "2023-08-21T00:00:00Z"
+        }
+      },
+      "kind": "plain_dr",
+      "observed_at_utc": "2023-08-28T16:00:00Z",
+      "observed_idx": 117585,
+      "range_id": "",
+      "reason_code": "active",
+      "role_version": 3,
+      "segment_id": "seg",
+      "side": "SHORT",
+      "state": "ACTIVE",
+      "state_after": "ACTIVE",
+      "state_before": "PENDING_STRETCH",
+      "symbol": "ETH/USDT",
+      "test_no": null,
+      "tf": "H4",
+      "tick": "0.01",
+      "tick_source": "warmup_min_delta",
+      "version": 3,
+      "zone_id": null
+    },
+    {
+      "anchor_ref_ts": "2023-09-14T04:00:00Z",
+      "as_of_utc": "2023-09-14T20:00:00Z",
+      "bos_idx": 117685,
+      "bounds_before": {
+        "dr_high": "1626.69",
+        "dr_low": "1616.39",
+        "eq": "1621.54",
+        "version": 14
+      },
+      "cause": "st--COMPLETED-117688",
+      "cause_id": "4f5aebd425357b1de2ca5eeb1d720c167301de1d550153690f2ff125be942d37",
+      "cause_ids": [
+        "4f5aebd425357b1de2ca5eeb1d720c167301de1d550153690f2ff125be942d37",
+        "st--COMPLETED-117688"
+      ],
+      "created_idx": 117685,
+      "detail": "close_above",
+      "dr_break_mode": "immediate",
+      "dr_high": "1626.69",
+      "dr_low": "1616.39",
+      "eq": "1621.54",
+      "ev_kind": "COMPLETED",
+      "event_id": "a4021276508f94168791a82031c64fa8e13170b99927f337c04015d24f38bab4",
+      "fill_bucket": null,
+      "fill_pct": null,
+      "htf_quality": {
+        "d1": {
+          "partial": false,
+          "quality": "FULL",
+          "start_utc": "2023-09-13T00:00:00Z"
+        },
+        "w1": {
+          "partial": false,
+          "quality": "FULL",
+          "start_utc": "2023-09-04T00:00:00Z"
+        }
+      },
+      "kind": "stretch_or_break",
+      "observed_at_utc": "2023-09-14T20:00:00Z",
+      "observed_idx": 117688,
+      "range_id": "",
+      "reason_code": "close_above",
+      "role_version": 15,
+      "segment_id": "seg",
+      "side": "LONG",
+      "state": "COMPLETED",
+      "state_after": "COMPLETED",
+      "state_before": "ACTIVE",
+      "symbol": "ETH/USDT",
+      "test_no": null,
+      "tf": "H4",
+      "tick": "0.01",
+      "tick_source": "warmup_min_delta",
+      "version": 15,
+      "zone_id": null
+    },
+    {
+      "anchor_ref_ts": null,
+      "as_of_utc": "2023-10-02T20:00:00Z",
+      "cause": "cz-2b98aedd383bbd9d9f2be86593b628be90029bae580749fe3764270e13e4d3f8-09cb1910aa6a42f0031cc1a318072da0d2d0d67cd738d4cd00a501b0e8a5491e",
+      "cause_ids": [
+        "",
+        "cz-2b98aedd383bbd9d9f2be86593b628be90029bae580749fe3764270e13e4d3f8-09cb1910aa6a42f0031cc1a318072da0d2d0d67cd738d4cd00a501b0e8a5491e"
+      ],
+      "created_idx": 117796,
+      "entry_allowed_from_utc": "2023-10-02T20:00:00Z",
+      "event_id": "c488c8f88cdd0b8da570fc442070db0838c3a264e6c88a49d794f0e0f600f2e9",
+      "fill_bucket": null,
+      "fill_pct": null,
+      "htf_quality": {
+        "d1": {
+          "partial": false,
+          "quality": "FULL",
+          "start_utc": "2023-10-01T00:00:00Z"
+        },
+        "w1": {
+          "partial": false,
+          "quality": "FULL",
+          "start_utc": "2023-09-25T00:00:00Z"
+        }
+      },
+      "kind": "coinciding_zones",
+      "observed_at_utc": "2023-10-02T20:00:00Z",
+      "observed_idx": 117796,
+      "range_id": null,
+      "reason_code": null,
+      "role_version": null,
+      "segment_id": "seg",
+      "state": null,
+      "symbol": "ETH/USDT",
+      "test_no": null,
+      "tf": "H4",
+      "tick": "0.01",
+      "tick_source": "warmup_min_delta",
+      "version": null,
+      "zone_id": null,
+      "zones": [
+        {
+          "avail_ts": "2023-10-02T20:00:00Z",
+          "created_idx": 117796,
+          "hi": "1723.85",
+          "kind": "FVG",
+          "lo": "1693.08",
+          "role_version": 1,
+          "side": "SHORT",
+          "state": "ACTIVE",
+          "zone_id": "2b98aedd383bbd9d9f2be86593b628be90029bae580749fe3764270e13e4d3f8"
+        },
+        {
+          "avail_ts": "2023-10-01T00:00:00Z",
+          "created_idx": 117785,
+          "hi": "1694.11",
+          "kind": "OB",
+          "lo": "1672.02",
+          "role_version": 1,
+          "side": "SHORT",
+          "state": "FLIP_ACTIVE",
+          "zone_id": "09cb1910aa6a42f0031cc1a318072da0d2d0d67cd738d4cd00a501b0e8a5491e"
+        }
+      ]
+    },
+    {
+      "after": "SWEPT_AND_RECLAIMED",
+      "anchor_ref_ts": null,
+      "as_of_utc": "2023-10-20T04:00:00Z",
+      "before": "ACTIVE",
+      "break_idx": null,
+      "cause": "ze-9bb12579c2fbff7fa95e19f3028e5594ce00e465d97e86ed55adba96e3d21d3a-DEVIATION_RECLAIM-117900",
+      "cause_ids": [
+        "",
+        "ze-9bb12579c2fbff7fa95e19f3028e5594ce00e465d97e86ed55adba96e3d21d3a-DEVIATION_RECLAIM-117900"
+      ],
+      "created_idx": 117900,
+      "entry_allowed_from_utc": "2023-10-20T04:00:00Z",
+      "event_id": "6f48bb7dff01526f9cd8d8583a7cc5804ce4f7b4b2c92da02faaa635ea164b27",
+      "extreme": "1594.59",
+      "fill_bucket": "DEVIATION",
+      "fill_pct": "1.074450084602368866328257191",
+      "first_contact_idx": 117900,
+      "htf_quality": {
+        "d1": {
+          "partial": false,
+          "quality": "FULL",
+          "start_utc": "2023-10-19T00:00:00Z"
+        },
+        "w1": {
+          "partial": false,
+          "quality": "FULL",
+          "start_utc": "2023-10-09T00:00:00Z"
+        }
+      },
+      "interaction_type": "DEVIATION_RECLAIM",
+      "kind": "deviation_reclaim",
+      "observed_at_utc": "2023-10-20T04:00:00Z",
+      "observed_idx": 117900,
+      "range_id": null,
+      "reason_code": "DEVIATION_RECLAIM",
+      "role_version": 1,
+      "segment_id": "seg",
+      "side": "SHORT",
+      "state": "SWEPT_AND_RECLAIMED",
+      "symbol": "ETH/USDT",
+      "test_no": 4,
+      "tf": "H4",
+      "tick": "0.01",
+      "tick_source": "warmup_min_delta",
+      "version": null,
+      "x2": null,
+      "zone_hi": "1593.71",
+      "zone_id": "9bb12579c2fbff7fa95e19f3028e5594ce00e465d97e86ed55adba96e3d21d3a",
+      "zone_kind": "OB",
+      "zone_lo": "1581.89"
+    },
+    {
+      "after": "FLIP_RETESTED",
+      "anchor_ref_ts": null,
+      "as_of_utc": "2023-11-06T00:00:00Z",
+      "before": "FLIP_ACTIVE",
+      "break_idx": 117998,
+      "cause": "ze-fe149405644f8581c3b47d12a5025a46c074d6029f916930cc5aa375e4891350-FLIP_RETESTED-118001",
+      "cause_ids": [
+        "",
+        "ze-fe149405644f8581c3b47d12a5025a46c074d6029f916930cc5aa375e4891350-FLIP_RETESTED-118001"
+      ],
+      "created_idx": 118001,
+      "entry_allowed_from_utc": "2023-11-06T00:00:00Z",
+      "event_id": "3e3237e117a7ce6a567715d1d447538c42bbd0bed8d1c15df003c576c9648351",
+      "extreme": "1852.91",
+      "fill_bucket": "CE_50",
+      "fill_pct": "0.6660011409013120365088419852",
+      "first_contact_idx": 118001,
+      "htf_quality": {
+        "d1": {
+          "partial": false,
+          "quality": "FULL",
+          "start_utc": "2023-11-05T00:00:00Z"
+        },
+        "w1": {
+          "partial": false,
+          "quality": "FULL",
+          "start_utc": "2023-10-30T00:00:00Z"
+        }
+      },
+      "interaction_type": "BREAK_AND_RETEST",
+      "kind": "break_retest",
+      "observed_at_utc": "2023-11-06T00:00:00Z",
+      "observed_idx": 118001,
+      "range_id": null,
+      "reason_code": "FLIP_RETESTED",
+      "role_version": 2,
+      "segment_id": "seg",
+      "side": "LONG",
+      "state": "FLIP_RETESTED",
+      "symbol": "ETH/USDT",
+      "test_no": 1,
+      "tf": "H4",
+      "tick": "0.01",
+      "tick_source": "warmup_min_delta",
+      "version": null,
+      "x2": null,
+      "zone_hi": "1876.26",
+      "zone_id": "fe149405644f8581c3b47d12a5025a46c074d6029f916930cc5aa375e4891350",
+      "zone_kind": "OB",
+      "zone_lo": "1841.2"
+    },
+    {
+      "anchor_ref_ts": "2023-08-27T08:00:00Z",
+      "as_of_utc": "2023-08-27T20:00:00Z",
+      "bos_idx": 117578,
+      "bounds_before": {
+        "dr_high": "20.916",
+        "dr_low": "20.54",
+        "eq": null,
+        "version": 7
+      },
+      "cause": "dr--7",
+      "cause_id": "7891f42afa67e0abe5854a30b87220972fdf59768232d71f3e5f849a182f30bb",
+      "cause_ids": [
+        "7891f42afa67e0abe5854a30b87220972fdf59768232d71f3e5f849a182f30bb",
+        "dr--7"
+      ],
+      "created_idx": 117578,
+      "detail": "active",
+      "dr_break_mode": "immediate",
+      "dr_high": "20.916",
+      "dr_low": "20.54",
+      "entry_allowed_from_utc": "2023-08-27T20:00:00Z",
+      "eq": "20.728",
+      "ev_kind": "CONTACT",
+      "event_id": "e695a857e8e5fb840d8c276bffa4f055687ec2a1e577412da037f1d20baca2e5",
+      "fill_bucket": null,
+      "fill_pct": null,
+      "htf_quality": {
+        "d1": {
+          "partial": false,
+          "quality": "FULL",
+          "start_utc": "2023-08-26T00:00:00Z"
+        }
+      },
+      "kind": "plain_dr",
+      "observed_at_utc": "2023-08-27T20:00:00Z",
+      "observed_idx": 117580,
+      "range_id": "",
+      "reason_code": "active",
+      "role_version": 7,
+      "segment_id": "seg",
+      "side": "LONG",
+      "state": "ACTIVE",
+      "state_after": "ACTIVE",
+      "state_before": "PENDING_STRETCH",
+      "symbol": "SOL/USDT",
+      "test_no": null,
+      "tf": "H4",
+      "tick": "0.001",
+      "tick_source": "warmup_min_delta",
+      "version": 7,
+      "zone_id": null
+    },
+    {
+      "anchor_ref_ts": "2023-09-14T00:00:00Z",
+      "as_of_utc": "2023-09-14T16:00:00Z",
+      "bos_idx": 117684,
+      "bounds_before": {
+        "dr_high": "18.93",
+        "dr_low": "18.596",
+        "eq": "18.763",
+        "version": 14
+      },
+      "cause": "st--COMPLETED-117687",
+      "cause_id": "fa7f904469f76b586aff60bee27af85851cbff6aa9027a68d3ae8bd6e07f8293",
+      "cause_ids": [
+        "fa7f904469f76b586aff60bee27af85851cbff6aa9027a68d3ae8bd6e07f8293",
+        "st--COMPLETED-117687"
+      ],
+      "created_idx": 117684,
+      "detail": "close_above",
+      "dr_break_mode": "immediate",
+      "dr_high": "18.93",
+      "dr_low": "18.596",
+      "eq": "18.763",
+      "ev_kind": "COMPLETED",
+      "event_id": "7fbdf3c49a4a8d45c1dfdecba80cac34cec97b9d028a1435e0b77348dc44c975",
+      "fill_bucket": null,
+      "fill_pct": null,
+      "htf_quality": {
+        "d1": {
+          "partial": false,
+          "quality": "FULL",
+          "start_utc": "2023-09-13T00:00:00Z"
+        },
+        "w1": {
+          "partial": false,
+          "quality": "FULL",
+          "start_utc": "2023-09-04T00:00:00Z"
+        }
+      },
+      "kind": "stretch_or_break",
+      "observed_at_utc": "2023-09-14T16:00:00Z",
+      "observed_idx": 117687,
+      "range_id": "",
+      "reason_code": "close_above",
+      "role_version": 15,
+      "segment_id": "seg",
+      "side": "LONG",
+      "state": "COMPLETED",
+      "state_after": "COMPLETED",
+      "state_before": "ACTIVE",
+      "symbol": "SOL/USDT",
+      "test_no": null,
+      "tf": "H4",
+      "tick": "0.001",
+      "tick_source": "warmup_min_delta",
+      "version": 15,
+      "zone_id": null
+    },
+    {
+      "anchor_ref_ts": null,
+      "as_of_utc": "2023-10-01T12:00:00Z",
+      "cause": "cz-32a77792dd014401550372c2ddbaee13f377a3eb420f45d4d7fec60a879a6e00-b63dd514909ee87e929cc431bd16627989829ffc763620266987496825abc96c",
+      "cause_ids": [
+        "",
+        "cz-32a77792dd014401550372c2ddbaee13f377a3eb420f45d4d7fec60a879a6e00-b63dd514909ee87e929cc431bd16627989829ffc763620266987496825abc96c"
+      ],
+      "created_idx": 117788,
+      "entry_allowed_from_utc": "2023-10-01T12:00:00Z",
+      "event_id": "27aca5c71068112e0dc54632e2b8bae9ad6d1159d49121fffb9d5e4cf1569c32",
+      "fill_bucket": null,
+      "fill_pct": null,
+      "htf_quality": {
+        "d1": {
+          "partial": false,
+          "quality": "FULL",
+          "start_utc": "2023-09-30T00:00:00Z"
+        },
+        "w1": {
+          "partial": false,
+          "quality": "FULL",
+          "start_utc": "2023-09-18T00:00:00Z"
+        }
+      },
+      "kind": "coinciding_zones",
+      "observed_at_utc": "2023-10-01T12:00:00Z",
+      "observed_idx": 117788,
+      "range_id": null,
+      "reason_code": null,
+      "role_version": null,
+      "segment_id": "seg",
+      "state": null,
+      "symbol": "SOL/USDT",
+      "test_no": null,
+      "tf": "H4",
+      "tick": "0.001",
+      "tick_source": "warmup_min_delta",
+      "version": null,
+      "zone_id": null,
+      "zones": [
+        {
+          "avail_ts": "2023-10-01T12:00:00Z",
+          "created_idx": 117788,
+          "hi": "21.419",
+          "kind": "OB",
+          "lo": "21.118",
+          "role_version": 1,
+          "side": "LONG",
+          "state": "ACTIVE",
+          "zone_id": "32a77792dd014401550372c2ddbaee13f377a3eb420f45d4d7fec60a879a6e00"
+        },
+        {
+          "avail_ts": "2023-09-30T20:00:00Z",
+          "created_idx": 117784,
+          "hi": "21.244",
+          "kind": "FVG",
+          "lo": "20.382",
+          "role_version": 1,
+          "side": "LONG",
+          "state": "WAIT_EXIT",
+          "zone_id": "b63dd514909ee87e929cc431bd16627989829ffc763620266987496825abc96c"
+        }
+      ]
+    },
+    {
+      "after": "SWEPT_AND_RECLAIMED",
+      "anchor_ref_ts": null,
+      "as_of_utc": "2023-10-22T08:00:00Z",
+      "before": "ACTIVE",
+      "break_idx": null,
+      "cause": "ze-83fcdc12194b0150165aadf9a9d2f5c1a353a5f366813308bc74060aaceba9df-DEVIATION_RECLAIM-117913",
+      "cause_ids": [
+        "",
+        "ze-83fcdc12194b0150165aadf9a9d2f5c1a353a5f366813308bc74060aaceba9df-DEVIATION_RECLAIM-117913"
+      ],
+      "created_idx": 117913,
+      "entry_allowed_from_utc": "2023-10-22T08:00:00Z",
+      "event_id": "7ef30fbc70d76ed07714b004b675603cd4000a88c1d39b1f43fcd7fbd9cec966",
+      "extreme": "29.995",
+      "fill_bucket": "DEVIATION",
+      "fill_pct": "1.070087609511889862327909887",
+      "first_contact_idx": 117913,
+      "htf_quality": {
+        "d1": {
+          "partial": false,
+          "quality": "FULL",
+          "start_utc": "2023-10-21T00:00:00Z"
+        },
+        "w1": {
+          "partial": false,
+          "quality": "FULL",
+          "start_utc": "2023-10-09T00:00:00Z"
+        }
+      },
+      "interaction_type": "DEVIATION_RECLAIM",
+      "kind": "deviation_reclaim",
+      "observed_at_utc": "2023-10-22T08:00:00Z",
+      "observed_idx": 117913,
+      "range_id": null,
+      "reason_code": "DEVIATION_RECLAIM",
+      "role_version": 1,
+      "segment_id": "seg",
+      "side": "SHORT",
+      "state": "SWEPT_AND_RECLAIMED",
+      "symbol": "SOL/USDT",
+      "test_no": 1,
+      "tf": "H4",
+      "tick": "0.001",
+      "tick_source": "warmup_min_delta",
+      "version": null,
+      "x2": null,
+      "zone_hi": "29.939",
+      "zone_id": "83fcdc12194b0150165aadf9a9d2f5c1a353a5f366813308bc74060aaceba9df",
+      "zone_kind": "OB",
+      "zone_lo": "29.14"
+    },
+    {
+      "after": "FLIP_RETESTED",
+      "anchor_ref_ts": null,
+      "as_of_utc": "2023-11-08T16:00:00Z",
+      "before": "FLIP_ACTIVE",
+      "break_idx": 118014,
+      "cause": "ze-83d2b9702839c0c29e3f6ede9720bfd01c1496c533770fa88cacde2aabf6d3ff-FLIP_RETESTED-118017",
+      "cause_ids": [
+        "",
+        "ze-83d2b9702839c0c29e3f6ede9720bfd01c1496c533770fa88cacde2aabf6d3ff-FLIP_RETESTED-118017"
+      ],
+      "created_idx": 118017,
+      "entry_allowed_from_utc": "2023-11-08T16:00:00Z",
+      "event_id": "e8bbfdc3e7c4b7acc0b38e200c9f7c42436ca6dd6576f64461fa82c071dd8dd5",
+      "extreme": "42.284",
+      "fill_bucket": "FILL_25",
+      "fill_pct": "0.2535787321063394683026584867",
+      "first_contact_idx": 118017,
+      "htf_quality": {
+        "d1": {
+          "partial": false,
+          "quality": "FULL",
+          "start_utc": "2023-11-07T00:00:00Z"
+        },
+        "w1": {
+          "partial": false,
+          "quality": "FULL",
+          "start_utc": "2023-10-30T00:00:00Z"
+        }
+      },
+      "interaction_type": "BREAK_AND_RETEST",
+      "kind": "break_retest",
+      "observed_at_utc": "2023-11-08T16:00:00Z",
+      "observed_idx": 118017,
+      "range_id": null,
+      "reason_code": "FLIP_RETESTED",
+      "role_version": 2,
+      "segment_id": "seg",
+      "side": "LONG",
+      "state": "FLIP_RETESTED",
+      "symbol": "SOL/USDT",
+      "test_no": 1,
+      "tf": "H4",
+      "tick": "0.001",
+      "tick_source": "warmup_min_delta",
+      "version": null,
+      "x2": null,
+      "zone_hi": "42.532",
+      "zone_id": "83d2b9702839c0c29e3f6ede9720bfd01c1496c533770fa88cacde2aabf6d3ff",
+      "zone_kind": "FVG",
+      "zone_lo": "41.554"
+    }
+  ],
+  "manifest_sha256": "55218581350950987b538e8be9af2d8f5a54cdc987f88350eba709c2993b6f09",
+  "profile_hash": "cc429f8026aa72a975e5ea87a5fd1f7664598859d0583653c67b5b7ca607903b",
+  "profile_quality": {
+    "BTC/USDT": {
+      "estimated": true,
+      "htf_partial": [],
+      "tick": "0.1",
+      "tick_source": "warmup_min_delta"
+    },
+    "ETH/USDT": {
+      "estimated": true,
+      "htf_partial": [],
+      "tick": "0.01",
+      "tick_source": "warmup_min_delta"
+    },
+    "SOL/USDT": {
+      "estimated": true,
+      "htf_partial": [],
+      "tick": "0.001",
+      "tick_source": "warmup_min_delta"
+    }
+  },
+  "profile_sha256": "c5dd640ca3fa26c247de42adb92d9cee865aa5023e80d857546cbbd6eed2d226",
+  "schema_version": 2,
+  "warmup": {
+    "bars": 916,
+    "composition": "W1 bucket 672 + H4 ATR(14) x 16 + volume SMA(20)",
+    "end_utc": "2023-08-27T03:00:00+00:00",
+    "start_utc": "2023-08-17T14:00:00+00:00"
+  },
+  "window": {
+    "end_utc": "2026-12-21T15:15:00+00:00",
+    "start_utc": "2023-08-27T03:00:00+00:00"
+  }
+}

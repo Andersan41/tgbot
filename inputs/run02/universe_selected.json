@@ -1,0 +1,40 @@
+{
+  "approval_ref": null,
+  "approval_sha256": null,
+  "datasets": [],
+  "exchange": null,
+  "excluded": [],
+  "expected_symbols": [],
+  "h004": {
+    "reason_codes": [],
+    "shares": {},
+    "status": "BLOCKED"
+  },
+  "issues": [
+    {
+      "code": "RZ_UNIVERSE_SPEC_MISSING",
+      "detail": "утверждённый --universe-spec схемы 2 не передан: выбор A29/B34 не делается автоматически",
+      "path": "universe_selected.json",
+      "severity": "blocking"
+    }
+  ],
+  "market_type": null,
+  "pool_id": null,
+  "price_kind": null,
+  "profile_hash": "cc429f8026aa72a975e5ea87a5fd1f7664598859d0583653c67b5b7ca607903b",
+  "schema_version": 2,
+  "spec_sha256": null,
+  "status": "BLOCKED",
+  "symbols": [],
+  "timeframe": "15m",
+  "warmup": {
+    "bars": 916,
+    "end_utc": null,
+    "start_utc": null
+  },
+  "warmup_bars": 916,
+  "window": {
+    "end_utc": null,
+    "start_utc": null
+  }
+}

@@ -58,11 +58,12 @@ def zone(zid="z1", side=rz.Side.LONG, lo="100", hi="101", created=10,
 
 
 def event(eid="ev1", idx=20, scen=None, test_key="", detail="",
-          ts=None):
+          ts=None, kind=""):
     return rz.EventNote(event_id=eid, idx=idx,
                         ts=ts or (BASE + timedelta(hours=int(idx))),
                         scenario=scen or rz.Scenario.ICT,
-                        test_key=test_key, zone_id="", detail=detail)
+                        test_key=test_key, zone_id="", detail=detail,
+                        kind=kind)
 
 
 # ------------------------------------------------------- ICT_REVERSAL
@@ -151,7 +152,8 @@ def test_dev_wick_puncture_is_separate_level_event():
 
 
 def test_dev_immediate_rejects_range_edge():
-    ev = event("RANGE_dev_1", scen=rz.Scenario.DEV)
+    # Тип границы — типизированное поле kind (не префикс ID).
+    ev = event("opaque-7f3a", scen=rz.Scenario.DEV, kind="range_reclaim")
     assert rz.gen_deviation_reclaim(
         event=ev, side=rz.Side.LONG, ref_price=D("99"),
         dr_break_mode="immediate", range_id="r1", plan=None,
@@ -159,7 +161,8 @@ def test_dev_immediate_rejects_range_edge():
 
 
 def test_dev_reclaim_window_candidate():
-    ev = event("RANGE_dev_1", scen=rz.Scenario.DEV, test_key="edge-99")
+    ev = event("opaque-1", scen=rz.Scenario.DEV, test_key="edge-99",
+               kind="range_reclaim")
     z = zone("z1", lo="99", hi="100")
     out = rz.gen_deviation_reclaim(
         event=ev, side=rz.Side.LONG, ref_price=D("99.5"),
@@ -174,15 +177,19 @@ def test_dev_reclaim_window_candidate():
     assert c.base_key == "edge-99"
     # та же граница/причина -> тот же ID
     out2 = rz.gen_deviation_reclaim(
-        event=event("RANGE_dev_2", scen=rz.Scenario.DEV,
-                    test_key="edge-99"), side=rz.Side.LONG,
+        event=event("opaque-2", scen=rz.Scenario.DEV,
+                    test_key="edge-99", kind="range_reclaim"),
+        side=rz.Side.LONG,
         ref_price=D("99.5"), dr_break_mode="reclaim_window",
         range_id="r1", zone=z, plan=None, now_idx=20, **KW)
     assert out2[0].candidate_id == c.candidate_id
 
 
 def test_dev_zone_reclaim_immediate_candidate():
-    ev = event("ZONE_dev_1", scen=rz.Scenario.DEV)
+    # ID начинается с "RANGE_", но тип — зона (kind=zone_reclaim):
+    # префикс непрозрачного ID больше не определяет тип события.
+    ev = event("RANGE_like_opaque", scen=rz.Scenario.DEV,
+               kind="zone_reclaim")
     z = zone("z1", lo="99", hi="100")
     out = rz.gen_deviation_reclaim(
         event=ev, side=rz.Side.LONG, ref_price=D("99.5"),
@@ -218,8 +225,9 @@ def rt(zone_, *, break_idx=10, first_contact=12, observed=15,
 
 
 def test_retest_happy_path_and_ordering():
+    # Новая роль: подтверждённый обратный ретест (FLIP_RETESTED), не BROKEN.
     z = zone("z1", side=rz.Side.LONG, lo="99", hi="100",
-             state=rz.ZoneState.BROKEN)
+             state=rz.ZoneState.RETESTED)
     out = rt(z)
     assert len(out) == 1
     c = out[0]
@@ -234,38 +242,79 @@ def test_retest_happy_path_and_ordering():
     assert rt(z, first_contact=16, observed=15) == ()
 
 
-def test_retest_requires_broken_state_and_reaction():
+def test_retest_requires_retested_state_and_reaction():
     active = zone("z1", side=rz.Side.LONG, state=rz.ZoneState.ACTIVE)
     assert rt(active) == ()
+    # Простое BROKEN (BREAK_CONFIRMED) — не подтверждённый ретест.
     broken = zone("z1", side=rz.Side.LONG, state=rz.ZoneState.BROKEN)
-    assert rt(broken, reaction_ok=None) == ()
-    assert rt(broken, reaction_ok=False) == ()
-    assert len(rt(broken, reaction_ok=True)) == 1
+    assert rt(broken) == ()
+    retested = zone("z1", side=rz.Side.LONG, state=rz.ZoneState.RETESTED)
+    assert rt(retested, reaction_ok=None) == ()
+    assert rt(retested, reaction_ok=False) == ()
+    assert len(rt(retested, reaction_ok=True)) == 1
 
 
 def test_retest_observe_and_break_close_are_labels_only():
-    broken = zone("z1", side=rz.Side.LONG, state=rz.ZoneState.BROKEN)
-    assert rt(broken, zone_entry="observe") == ()
-    assert rt(broken, zone_entry="break_close") == ()
+    retested = zone("z1", side=rz.Side.LONG, state=rz.ZoneState.RETESTED)
+    assert rt(retested, zone_entry="observe") == ()
+    assert rt(retested, zone_entry="break_close") == ()
+    # Неизвестный способ входа тоже не даёт кандидата.
+    assert rt(retested, zone_entry="market_now") == ()
 
 
 def test_retest_lookahead_rejected():
-    broken = zone("z1", side=rz.Side.LONG, state=rz.ZoneState.BROKEN)
+    retested = zone("z1", side=rz.Side.LONG, state=rz.ZoneState.RETESTED)
     try:
-        rt(broken, observed=25, now_idx=20)
+        rt(retested, observed=25, now_idx=20)
         raise AssertionError("RZ_LOOKAHEAD не поднят")
     except ValueError as e:
         assert str(e) == "RZ_LOOKAHEAD"
+
+
+def test_retest_requires_h4_work_tf_not_h1_m15():
+    """A10-следствие/B10: рабочий ретест — только H4; H1 и M15 как
+    отрицательные случаи (кандидат с чужим ТФ не допускается CloseFlow)."""
+    retested = zone("z1", side=rz.Side.LONG, state=rz.ZoneState.RETESTED)
+    # Генератор не зависит от ТФ, но CloseFlow(H4) отбрасывает чужие ТФ.
+    for tf in (rz.TF.H1, rz.TF.M15):
+        c = rz.gen_break_and_retest(
+            event=event(idx=15), zone=retested, break_idx=10,
+            first_contact_idx=12, observed_idx=15,
+            zone_entry="retest_close", side=rz.Side.SHORT,
+            ref_price=D("99"), reaction_ok=True, plan=None,
+            now_idx=20, symbol="BTC/USDT", tf=tf, segment_id="seg",
+            config_hash="h")[0]
+        flow = rz.CloseFlow(CFG, symbol="BTC/USDT", tf=rz.TF.H4,
+                            segment_id="seg", config_hash="h")
+        res = flow.on_close(h4_bar(20), new_candidates=[c])
+        # H1/M15-кандидат: его ТФ в штампе не H4 -> не допускается
+        # (проверка ТФ кандидата при допуске в рабочую ветвь).
+        assert res.emitted == ()
+    c_ok = rz.gen_break_and_retest(
+        event=event(idx=15), zone=retested, break_idx=10,
+        first_contact_idx=12, observed_idx=15,
+        zone_entry="retest_close", side=rz.Side.SHORT,
+        ref_price=D("99"), reaction_ok=True, plan=None,
+        now_idx=20, symbol="BTC/USDT", tf=rz.TF.H4, segment_id="seg",
+        config_hash="h")[0]
+    flow = rz.CloseFlow(CFG, symbol="BTC/USDT", tf=rz.TF.H4,
+                        segment_id="seg", config_hash="h")
+    assert len(flow.on_close(h4_bar(20),
+                             new_candidates=[c_ok]).emitted) == 1
 
 
 # ------------------------------------------------------ CloseFlow (3.1)
 
 
 def bar(idx):
-    return rz.Bar(symbol="BTC/USDT", tf=rz.TF.H1, idx=idx,
+    # Рабочий ТФ CloseFlow — H4 (2.1); бары — 16/16 слотов.
+    return rz.Bar(symbol="BTC/USDT", tf=rz.TF.H4, idx=idx,
                   open_ts=BASE + timedelta(hours=int(idx)),
                   o=D("100"), h=D("101"), l=D("99"), c=D("100"),
-                  v=D("10"), present_15m=4)
+                  v=D("10"), present_15m=16)
+
+
+h4_bar = bar
 
 
 def ict_candidate():
@@ -273,7 +322,7 @@ def ict_candidate():
     out = rz.gen_ict_reversal(
         event=event(idx=20), level=D("100.5"), zones=[z],
         side=rz.Side.LONG, ref_price=D("100.5"), plan=None,
-        now_idx=20, **KW)
+        now_idx=20, **{**KW, "tf": rz.TF.H4})
     return out[0]
 
 
@@ -334,3 +383,184 @@ def test_close_flow_submit_deadline_wrong_order():
     res = flow.on_close(bar(20), new_candidates=[c])
     assert len(res.emitted) == 1
     assert res.expired == ()
+
+
+def test_close_flow_identity_symbol_segment_version():
+    """B09: проверяются инструмент, сегмент, версия профиля и ТФ; чужое
+    не допускается (подмена символа, старая версия, чужой сегмент, H1)."""
+    flow = rz.CloseFlow(CFG, symbol="BTC/USDT", tf=rz.TF.H4,
+                        segment_id="seg", config_hash="h")
+    z = zone("z1")
+    mk = lambda **kw: rz.gen_ict_reversal(   # noqa: E731
+        event=event(idx=20), level=D("100.5"), zones=[z],
+        side=rz.Side.LONG, ref_price=D("100.5"), plan=None,
+        now_idx=20, symbol=kw.get("symbol", "BTC/USDT"),
+        tf=kw.get("tf", rz.TF.H4),
+        segment_id=kw.get("segment_id", "seg"),
+        config_hash=kw.get("config_hash", "h"))[0]
+    assert flow.on_close(h4_bar(20), new_candidates=[
+        mk(symbol="ETH/USDT")]).emitted == ()
+    assert flow.on_close(h4_bar(20), new_candidates=[
+        mk(config_hash="old")]).emitted == ()
+    assert flow.on_close(h4_bar(20), new_candidates=[
+        mk(segment_id="other")]).emitted == ()
+    assert flow.on_close(h4_bar(20), new_candidates=[
+        mk(tf=rz.TF.H1)]).emitted == ()
+    ok = mk()
+    res = flow.on_close(h4_bar(20), new_candidates=[ok])
+    assert [x.candidate_id for x in res.emitted] == [ok.candidate_id]
+
+
+def test_close_flow_cancels_before_new_admissions_on_same_T():
+    """B09: на одном и том же T сроки/отмены применяются до выдачи новых
+    допусков; истёкшее намерение не остаётся в pending."""
+    flow = rz.CloseFlow(CFG, symbol="BTC/USDT", tf=rz.TF.H4,
+                        segment_id="seg", config_hash="h")
+    c = ict_candidate()
+    flow.submit(c, deadline_idx=19)          # истекает на T=20
+    res = flow.on_close(h4_bar(20), new_candidates=[c])
+    assert [code for _, code in res.expired] == ["ORDER_TTL"]
+    assert [x.candidate_id for x in res.emitted] == [c.candidate_id]
+    assert res.pending == ()
+    # Повторная доставка того же ID не проходит.
+    assert flow.on_close(h4_bar(21), new_candidates=[c]).emitted == ()
+
+
+# ------------------------------------- контрольная последовательность №3
+
+def _slot15(open_ts, o, h, l, c, v):
+    return rz.Slot15(open_ts=open_ts, o=D(str(o)), h=D(str(h)),
+                     l=D(str(l)), c=D(str(c)),
+                     v=D(str(v)) if v is not None else None)
+
+
+def _h4_zone(idx0):
+    obs = rz.utc(2026, 1, 5, 0, 0)
+    return rz.ZoneObject(
+        symbol="BTC/USDT", tf=rz.TF.H4, created_idx=0,
+        observed_idx=idx0 - 1, observed_at_utc=obs, as_of_utc=obs,
+        segment_id="seg", config_hash="h", zone_id="z1",
+        role_version=1, origin_kind=rz.ZoneKind.OB,
+        zone_kind=rz.ZoneKind.OB, side=rz.Side.LONG,
+        state=rz.ZoneState.ACTIVE, lo=D("100"), hi=D("102"),
+        anchor_ref_ts=obs, source_indices=(1,), range_ref=None,
+        first_active_idx=idx0, expires_idx=idx0 + 119, test_no=0,
+        test_start=None, deviation_start=None, extreme=None,
+        frozen_atr=D("1"), break_run=0, break_idx=None, rearmed=False)
+
+
+def _feed_h4(flow, start, slots_n, corrupt_k=None):
+    outs = []
+    vols = [D("5"), D("10"), D("25")]
+    for k in range(slots_n):
+        o_ts = start + timedelta(minutes=15 * k)
+        if k == 3:
+            o, h, l, c = "100", "108", "99.5", "107"
+        else:
+            o, h, l, c = "100", "101.5", "99.8", "101"
+        if corrupt_k is not None and k >= corrupt_k:
+            o, h, l, c = "1", "999", "0.5", "500"
+        outs.append(flow.on_slot(o_ts + timedelta(minutes=15),
+                                 _slot15(o_ts, o, h, l, c, vols[k % 3])))
+    return outs
+
+
+def test_control3_close_flow_m15_to_h4_route_and_core_calls():
+    """Контроль №3: три разных объёма и резкий импульс внутри ещё
+    незакрытого H4 не дают рабочих событий до 16-го M15; агрегаты, сумма
+    V и вызовы RangeEngine/ZoneLifecycleEngine/CandleVolumeEvaluator —
+    только на подходящем H4; шпион на CloseFlow видит каждый вызов;
+    порча будущего бара не меняет прошлую выдачу."""
+    cfg = rz.RangeZoneConfig(tick_size=D("0.01"))
+    start = rz.utc(2026, 1, 5, 0, 0)
+    flow = rz.CloseFlow(cfg, symbol="BTC/USDT", tf=rz.TF.H4,
+                        segment_id="seg", config_hash="h")
+    # Шпион на общий обработчик закрытий.
+    spy_calls = []
+    orig = flow.on_slot
+
+    def spy(T, slot, *a, **kw):
+        spy_calls.append((rz.as_utc(T), slot is not None))
+        return orig(T, slot, *a, **kw)
+
+    flow.on_slot = spy
+    idx0 = int((start - rz.utc(1970, 1, 1, 0, 0)).total_seconds() // 14400)
+    flow.attach_range(rz.RangeEngine(cfg, symbol="BTC/USDT", tf=rz.TF.H4,
+                                     segment_id="seg", config_hash="h"))
+    flow.attach_zone(rz.ZoneLifecycleEngine(
+        cfg, _h4_zone(idx0), symbol="BTC/USDT", tf=rz.TF.H4,
+        segment_id="seg", config_hash="h"))
+    slots = []
+    vols = [D("5"), D("10"), D("25")]
+    for k in range(16):
+        o_ts = start + timedelta(minutes=15 * k)
+        if k == 3:
+            o, h, l, c = "100", "108", "99.5", "107"
+        else:
+            o, h, l, c = "100", "101.5", "99.8", "101"
+        slots.append((o_ts + timedelta(minutes=15),
+                      _slot15(o_ts, o, h, l, c, vols[k % 3])))
+    # До 16-го M15 нет рабочих событий и вызовов ядра на H4.
+    for T, sl in slots[:-1]:
+        res = flow.on_slot(T, sl)
+        assert not any(c2.tf is rz.TF.H4 for c2 in res.closures)
+        assert flow.calls == {"range": 0, "zone": 0, "candle": 0}
+    # 16-й M15 закрывает первый H4: фактические агрегаты и сумма V.
+    res = flow.on_slot(*slots[-1])
+    h4 = [c2 for c2 in res.closures if c2.tf is rz.TF.H4]
+    assert len(h4) == 1
+    cl = h4[0]
+    assert cl.quality == "FULL" and cl.bucket.present == 16
+    b = cl.bar
+    assert b.o == slots[0][1].o and b.c == slots[-1][1].c
+    assert b.h == max(s.h for _, s in slots)
+    assert b.l == min(s.l for _, s in slots)
+    assert b.v == sum((s.v for _, s in slots), D(0))
+    assert b.idx == idx0 and b.present_15m == 16
+    assert flow.calls == {"range": 1, "zone": 1, "candle": 0}
+    # Второй полный H4 добавляет пару для CandleVolumeEvaluator.
+    for k in range(16, 32):
+        o_ts = start + timedelta(minutes=15 * k)
+        flow.on_slot(o_ts + timedelta(minutes=15),
+                     _slot15(o_ts, "101", "102", "100.5", "101.5", 7))
+    assert flow.calls == {"range": 2, "zone": 2, "candle": 1}
+    assert len(spy_calls) == 32 and all(ok for _, ok in spy_calls)
+    # Порча будущего бара не меняет прошлую выдачу.
+    fa = rz.CloseFlow(cfg, symbol="BTC/USDT", tf=rz.TF.H4,
+                      segment_id="seg", config_hash="h")
+    fb = rz.CloseFlow(cfg, symbol="BTC/USDT", tf=rz.TF.H4,
+                      segment_id="seg", config_hash="h")
+    base = [rz.canonical_json(c2) for r in _feed_h4(fa, start, 16)
+            for c2 in r.closures]
+    mutated = [rz.canonical_json(c2) for r in _feed_h4(fb, start, 18,
+                                                       corrupt_k=16)
+               for c2 in r.closures if True]
+    # Прошлые (первые 16 слотов) закрытия совпадают байт-в-байт.
+    assert mutated[:len(base)] == base
+
+
+def test_control3_monday_order_w1_d1_h4_h1():
+    """Контроль №3: на понедельнике 00:00 UTC закрытия идут строго
+    W1 -> D1 -> H4 -> H1 (сначала старшие ограничения и разрывы)."""
+    cfg = rz.RangeZoneConfig(tick_size=D("0.01"))
+    flow = rz.CloseFlow(cfg, symbol="BTC/USDT", tf=rz.TF.H4,
+                        segment_id="seg", config_hash="h")
+    week_start = rz.utc(2025, 12, 29, 0, 0)   # понедельник прошлой недели
+    monday = rz.utc(2026, 1, 5, 0, 0)
+    order = []
+    n = int((monday - week_start).total_seconds() // 900)
+    for k in range(n):
+        o_ts = week_start + timedelta(minutes=15 * k)
+        T = o_ts + timedelta(minutes=15)
+        res = flow.on_slot(T, _slot15(o_ts, "100", "101", "99",
+                                      "100.5", 5))
+        if T == monday:
+            order = [(c2.tf, c2.order) for c2 in res.closures]
+    assert [tf for tf, _ in order] == [rz.TF.W1, rz.TF.D1,
+                                       rz.TF.H4, rz.TF.H1]
+    assert [o for _, o in order] == [0, 1, 2, 3]
+    # W1/D1 — реальные полные корзины с флагом partial_htf_bucket=False.
+    w1 = [c2 for c2 in res.closures if c2.tf is rz.TF.W1][0]
+    d1 = [c2 for c2 in res.closures if c2.tf is rz.TF.D1][0]
+    assert w1.quality == "FULL" and w1.bar.partial_htf_bucket is False
+    assert d1.quality == "FULL" and d1.bar.partial_htf_bucket is False

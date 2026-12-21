@@ -1,0 +1,104 @@
+{
+  "active_visits": 207122,
+  "algorithm_version": "rz_t0b_closeflow_h4_1",
+  "closures": {
+    "d1": 1212,
+    "full": 38055,
+    "h1": 29100,
+    "h4": 7275,
+    "missing": 0,
+    "partial": 0,
+    "reset": 0,
+    "w1": 174
+  },
+  "events_by_kind": {
+    "break_retest": 1425,
+    "coinciding_zones": 1513,
+    "deviation_reclaim": 758,
+    "plain_dr": 598,
+    "stretch_or_break": 728
+  },
+  "events_pass_ms": 132978.403,
+  "feed_hash": "e7b349d506a0bf49763221704a0941e87da2177ab587ffaa83fe141834b0b183",
+  "fixed": {
+    "cpu": {
+      "logical_cores": 12
+    },
+    "dr_break_mode": "immediate",
+    "file_sha256": "271038cd6255b8198f3d34c55ffffdc5f0e420e80ccf639adaf9606b361c1074",
+    "interval": {
+      "end_utc": "2026-12-21T15:15:00Z",
+      "start_utc": "2023-08-27T03:00:00Z"
+    },
+    "manifest_sha256": "55218581350950987b538e8be9af2d8f5a54cdc987f88350eba709c2993b6f09",
+    "profile_hash": "cc429f8026aa72a975e5ea87a5fd1f7664598859d0583653c67b5b7ca607903b",
+    "rows": 916,
+    "tick_estimated": true,
+    "tick_size": "0.1",
+    "versions": {
+      "pandas": "3.0.3",
+      "python": "3.12.9"
+    },
+    "warmup": {
+      "bars": 916,
+      "composition": "W1 bucket 672 + H4 ATR(14) x 16 + volume SMA(20)",
+      "end_utc": "2023-08-27T03:00:00+00:00",
+      "start_utc": "2023-08-17T14:00:00+00:00"
+    },
+    "window": {
+      "end_utc": "2026-12-21T15:15:00+00:00",
+      "start_utc": "2023-08-27T03:00:00+00:00"
+    }
+  },
+  "input_15m_rows": 117317,
+  "max_updates_per_bar": 51,
+  "memory": {
+    "method": "tracemalloc peak в событийном проходе CloseFlow",
+    "peak_bytes": 148171778
+  },
+  "notes": "один и тот же проход CloseFlow(on H4) в обоих режимах; total = медиана попарных сумм read+warmup+compute одного прохода; полного float64-прохода ленты нет",
+  "parity": {
+    "cases": 0,
+    "float64_implemented": false,
+    "match": null,
+    "mismatches": [],
+    "note": "полного float64-прохода канонической ленты нет; ускорение и паритет лент не заявляются (speedup_claim=null)",
+    "reference": "decimal"
+  },
+  "passes": {
+    "candles_per_sec_compute": 13878.7,
+    "compute_ms": [
+      8387.034,
+      8376.576,
+      8849.348
+    ],
+    "h4_per_sec_compute": 867.41,
+    "m15_per_sec_compute": 13878.7,
+    "median_compute_ms": 8387.034,
+    "median_read_ms": 6164.385,
+    "median_total_ms": 14797.509,
+    "median_warmup_ms": 70.117,
+    "read_ms": [
+      6340.358,
+      6164.385,
+      6163.55
+    ],
+    "repeat": 3,
+    "total_ms": [
+      14797.509,
+      14659.491,
+      15079.212
+    ],
+    "warmup_ms": [
+      70.117,
+      118.529,
+      66.314
+    ],
+    "warmup_slots": 916,
+    "window_slots": 116401
+  },
+  "schema_version": 2,
+  "speedup_claim": null,
+  "symbol": "BTC/USDT",
+  "zone_steps": 207122
+}

@@ -389,3 +389,92 @@ def test_counter_entry_best_known_rr_prefers_ob():
         raise AssertionError("RZ_BAD_COUNTER_ENTRY не поднят")
     except ValueError as e:
         assert str(e) == "RZ_BAD_COUNTER_ENTRY"
+
+
+# ---------------------------------------- B11: pair_location, версии, контакты
+
+
+def test_pair_location_uses_parent_d4_u4_and_matrix_names():
+    """B11: p4(x, D4, U4) нормируется по общему родителю H4; имена режимов
+    high_gt_0.5/0.6/0.7 и whole_half; старый баг p4(u1,d1,u1)=1 исключён."""
+    base = dict(u1=D("105"), u2=D("104"), d1=D("95"), d2=D("94"),
+                m4=D("100"), d4=D("90"), u4=D("110"))
+    # Продажа: p4(105)=0.75, p4(104)=0.70 по родителю [90,110].
+    assert rz.pair_location_ok("high_gt_0.5", rz.Side.SHORT, D("0.5"),
+                               **base) is True
+    assert rz.pair_location_ok("high_gt_0.6", rz.Side.SHORT, D("0.6"),
+                               **base) is True
+    assert rz.pair_location_ok("high_gt_0.7", rz.Side.SHORT, D("0.7"),
+                               **base) is False   # 0.70 == 0.7 не строго >
+    # Покупка зеркально: p4(95)=0.25, p4(94)=0.20 < 1−q.
+    buy = dict(base)
+    assert rz.pair_location_ok("high_gt_0.5", rz.Side.LONG, D("0.5"),
+                               **buy) is True
+    assert rz.pair_location_ok("high_gt_0.7", rz.Side.LONG, D("0.7"),
+                               **buy) is True
+    eq_buy = dict(base, d2=D("96"))              # p4(96)=0.30 == 1−0.7
+    assert rz.pair_location_ok("high_gt_0.7", rz.Side.LONG, D("0.7"),
+                               **eq_buy) is False
+    # Старый баг: p4(u1, d1, u1) = 1 всегда. Здесь p4(100)=0.5 по
+    # родителю -> строгое > 0.5 не проходит.
+    flat = dict(base, u1=D("100"), u2=D("100"), d1=D("95"), d2=D("95"))
+    assert rz.pair_location_ok("high_gt_0.5", rz.Side.SHORT, D("0.5"),
+                               **flat) is False
+    # whole_half: вся структура в половине родителя (M4=100).
+    assert rz.pair_location_ok("whole_half", rz.Side.SHORT, D("0"),
+                               **base) is False      # min(d)=94 не > 100
+    assert rz.pair_location_ok("whole_half", rz.Side.SHORT, D("0"),
+                               **dict(base, d1=D("105"), d2=D("106"))) \
+        is True
+    assert rz.pair_location_ok("whole_half", rz.Side.LONG, D("0"),
+                               **dict(base, u1=D("95"), u2=D("96"))) is True
+    # Без диапазона родителя нормировка невозможна.
+    try:
+        rz.pair_location_ok("high_gt_0.5", rz.Side.SHORT, D("0.5"),
+                            u1=D("105"), u2=D("104"), d1=D("95"),
+                            d2=D("94"), m4=D("100"))
+        raise AssertionError("RZ_PAIR_LOCATION_RANGE не поднят")
+    except ValueError as e:
+        assert str(e) == "RZ_PAIR_LOCATION_RANGE"
+    # Несогласованное имя режима/порог и неизвестное правило.
+    for rule, q in (("high_gt_0.6", D("0.5")), ("unknown_rule", D("0.5"))):
+        try:
+            rz.pair_location_ok(rule, rz.Side.SHORT, q, **base)
+            raise AssertionError("RZ_BAD_PAIR_LOCATION не поднят")
+        except ValueError as e:
+            assert str(e) == "RZ_BAD_PAIR_LOCATION"
+
+
+def test_counter_pair_contacts_versions_and_now_slot():
+    """B11: по два контакта у обеих структур (weak_first — только у R1 и
+    только нижний), две версии одного ID родителя не образуют пару,
+    now_slot=10 < t2=14 запрещён, t1/t2 сверяются с подтверждениями."""
+    p = pair_ok()
+    assert counter(now_slot=10) == ()           # now_slot < t2
+    # Другая версия того же range_id — не одна действующая версия.
+    p_ver = rz.PairState(r1=p.r1, r2=p.r2, side=p.side,
+                         parent=rz.RangeRef(**{**p.parent.__dict__,
+                                               "version": 2}),
+                         t1=10, t2=14)
+    assert counter(pair=p_ver) == ()
+    # t1/t2 обязаны совпадать с confirm_idx структур.
+    p_bad_t = rz.PairState(r1=p.r1, r2=p.r2, side=p.side,
+                           parent=p.parent, t1=9, t2=14)
+    assert counter(pair=p_bad_t) == ()
+    # R2 с недостающими контактами — запрет.
+    r2_weak = hourly("h2", confirm=14, bos=13, contacts_high=1)
+    p_r2 = rz.PairState(r1=p.r1, r2=r2_weak, side=p.side,
+                        parent=p.parent, t1=10, t2=14)
+    assert counter(pair=p_r2) == ()
+    # weak_first: отсутствие только нижнего контакта R1 допустимо.
+    cfg_w = rz.RangeZoneConfig(tick_size=D("0.01"), confirm_ttl=8,
+                               pair_ttl=8, pair_rule="weak_first")
+    r1_weak = hourly("h1", contacts_low=0, contacts_high=2)
+    pw = rz.PairState(r1=r1_weak, r2=p.r2, side=p.side, parent=p.parent,
+                      t1=10, t2=14)
+    assert len(counter(pair=pw, cfg=cfg_w)) == 1
+    # ...отсутствие верхнего контакта R1 не допускается.
+    r1_up = hourly("h1", contacts_low=2, contacts_high=0)
+    pu = rz.PairState(r1=r1_up, r2=p.r2, side=p.side, parent=p.parent,
+                      t1=10, t2=14)
+    assert counter(pair=pu, cfg=cfg_w) == ()
