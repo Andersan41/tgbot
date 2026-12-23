@@ -52,16 +52,70 @@ def _fvg_zone(prev: Bar, cur: Bar, nxt: Bar,
     return None
 
 
+def _swing_low(vals: Sequence[D], p: int, l: int, r: int,
+               rightmost: bool) -> bool:
+    if p - l < 0 or p + r >= len(vals):
+        return False
+    me = vals[p]
+    for x in vals[p - l:p]:
+        if (x < me) if rightmost else (x <= me):
+            return False
+    for x in vals[p + 1:p + r + 1]:
+        if me >= x:
+            return False
+    return True
+
+
+def _swing_high(vals: Sequence[D], p: int, l: int, r: int,
+                rightmost: bool) -> bool:
+    if p - l < 0 or p + r >= len(vals):
+        return False
+    me = vals[p]
+    for x in vals[p - l:p]:
+        if (x > me) if rightmost else (x >= me):
+            return False
+    for x in vals[p + 1:p + r + 1]:
+        if me <= x:
+            return False
+    return True
+
+
+def _counter_bos(bars: Sequence[Bar], k: int, up: bool,
+                 cfg: RangeZoneConfig, atr: Optional[D]) -> bool:
+    """Встречный BOS на баре k (A08): для бычьего выхода — медвежий
+    пробой последнего подтверждённого свинг-минимума закрытием, для
+    медвежьего — зеркальный пробой максимума."""
+    l, r = cfg.fractal_lr
+    rightmost = cfg.equal_pivot == "rightmost"
+    buf = cfg.bos_buf_atr * atr if (atr is not None and atr > 0) \
+        else D("0")
+    c = bars[k].c
+    if up:
+        vals = [b.l for b in bars]
+        for p in range(k - r - 1, l - 1, -1):
+            if _swing_low(vals, p, l, r, rightmost):
+                return c < vals[p] - buf
+        return False
+    vals = [b.h for b in bars]
+    for p in range(k - r - 1, l - 1, -1):
+        if _swing_high(vals, p, l, r, rightmost):
+            return c > vals[p] + buf
+    return False
+
+
 def detect_fvg(bars: Sequence[Bar], i: int, cfg: RangeZoneConfig,
-               atr: Optional[D] = None) -> Optional[tuple]:
+               atr: Optional[D] = None,
+               atr_impulse: Optional[D] = None) -> Optional[tuple]:
     """FVG: непрерывная тройка (i−1, i, i+1), i — средняя свеча (m=k−1).
 
     Зазор знаковый: бычий `L[k]>H[k−2]` зона `[H[k−2],L[k]]`, медвежий
     `H[k]<L[k−2]`. В режиме тела L/H заменяются на BL/BH. Ширина не
     меньше `max(τ, fvg_min_atr·ATR[k−1], fvg_min_pct·|C[k−1]|)`; при
     нулевых порогах проходит настоящий зазор (≥ тика). При включённом
-    `impulse_atr` средняя свеча должна быть направленной и не меньше
-    порога по ATR. `atr` — ATR перед k (иначе ATR-проверки невозможны)."""
+    `impulse_atr` средняя свеча m=k−1 должна быть направленной и не
+    меньше `impulse_atr·ATR[k−2]`. `atr` — ATR[k−1] (ширина),
+    `atr_impulse` — ATR[k−2] (импульс средней свечи) — разные моменты.
+    Возвращает `(lo, hi, side, (prev.idx, cur.idx, nxt.idx))`."""
     if i - 1 < 0 or i + 1 >= len(bars):
         return None
     prev, cur, nxt = bars[i - 1], bars[i], bars[i + 1]
@@ -71,24 +125,25 @@ def detect_fvg(bars: Sequence[Bar], i: int, cfg: RangeZoneConfig,
     if zone is None:
         return None                      # перекрытие/равенство — не FVG
     lo, hi, dirn = zone
-    # Ширина: тик, порог ATR перед k и доля предыдущего закрытия.
+    # Ширина: тик, порог ATR[k−1] и доля C[k−1] (средней свечи, A08).
     need = cfg.tick_size
     if cfg.fvg_min_atr > 0:
         if atr is None or atr <= 0:
             return None
         need = max(need, cfg.fvg_min_atr * atr)
     if cfg.fvg_min_pct > 0:
-        need = max(need, cfg.fvg_min_pct * abs(prev.c))
+        need = max(need, cfg.fvg_min_pct * abs(cur.c))
     if hi - lo < need:
         return None
-    # Импульс средней свечи (m=k−1): знак и величина по ATR до неё.
+    # Импульс средней свечи m=k−1: знак и величина по ATR[k−2].
     if cfg.impulse_atr is not None:
-        if atr is None or atr <= 0:
+        if atr_impulse is None or atr_impulse <= 0:
             return None
         signed = (cur.c - cur.o) * dirn
-        if signed <= 0 or signed < cfg.impulse_atr * atr:
+        if signed <= 0 or signed < cfg.impulse_atr * atr_impulse:
             return None
-    return lo, hi
+    side = Side.LONG if dirn > 0 else Side.SHORT
+    return lo, hi, side, (prev.idx, cur.idx, nxt.idx)
 
 
 def detect_ob(bars: Sequence[Bar], m: int, cfg: RangeZoneConfig,
@@ -101,7 +156,9 @@ def detect_ob(bars: Sequence[Bar], m: int, cfg: RangeZoneConfig,
     разрыва индексов и не дальше встречного BOS. `m` — первая свеча,
     закрывшаяся строго за блоком по направлению выхода. При
     `ob_require_fvg` нужен совпадающий по направлению зазор на тройке
-    (m−1, m, m+1): видимость только по закрытию m+1."""
+    (m−1, m, m+1): видимость только по закрытию m+1 (ненулевой ATR-порог
+    без положительного ATR не подтверждается). Возвращает
+    `(lo, hi, side, origin_indices)`."""
     if m < 1 or m >= len(bars):
         return None
     ext = bars[m]
@@ -110,7 +167,8 @@ def detect_ob(bars: Sequence[Bar], m: int, cfg: RangeZoneConfig,
     if ext.c == ext.o:
         return None                      # доджи не задаёт направление выхода
     up = ext.c > ext.o                   # бычий выход -> блок из медвежьих
-    # 1) последняя встречная свеча j < m не дальше leg_lookback.
+    # 1) последняя встречная свеча j < m не дальше leg_lookback; слева
+    #    поиск останавливается на разрыве или встречном BOS (A08).
     j: Optional[int] = None
     used = 0
     k = m - 1
@@ -121,6 +179,8 @@ def detect_ob(bars: Sequence[Bar], m: int, cfg: RangeZoneConfig,
         if (b.c < b.o) if up else (b.c > b.o):
             j = k
             break
+        if _counter_bos(bars, k, up, cfg, atr):
+            return None                  # встречный BOS: блока нет
         k -= 1
         used += 1
     if j is None:
@@ -180,13 +240,18 @@ def detect_ob(bars: Sequence[Bar], m: int, cfg: RangeZoneConfig,
         if zone is None or zone[2] != (1 if up else -1):
             return None
         need = cfg.tick_size
-        if cfg.fvg_min_atr > 0 and atr is not None and atr > 0:
+        if cfg.fvg_min_atr > 0:
+            # A08: ненулевой ATR-порог нельзя молча пропустить без ATR.
+            if atr is None or atr <= 0:
+                return None
             need = max(need, cfg.fvg_min_atr * atr)
         if cfg.fvg_min_pct > 0:
-            need = max(need, cfg.fvg_min_pct * abs(bars[m - 1].c))
+            need = max(need, cfg.fvg_min_pct * abs(bars[m].c))
         if zone[1] - zone[0] < need:
             return None
-    return lo, hi
+    side = Side.LONG if up else Side.SHORT
+    origin = tuple(sorted(bars[x].idx for x in block))
+    return lo, hi, side, origin
 
 
 def internal_sweep(bars: Sequence[Bar], i: int, level: D,
@@ -451,16 +516,20 @@ class ZoneLifecycleEngine:
         self._prev_close = bar.c
         if z.state in (ZoneState.INVALID, ZoneState.EXPIRED):
             return self._unchanged(z)
+        # A09: зона видима с first_active_idx — до него теста нет.
+        if bar.idx < z.first_active_idx:
+            return self._unchanged(z)
+        # A09: BREAK_CONFIRMED обрабатывается ДО старого TTL — обратная
+        # роль активируется ровно с break_idx+1 и этот бар проверяется
+        # один раз в новой роли.
+        if z.state is ZoneState.BROKEN:
+            return self._on_broken(bar, z, extreme=extreme,
+                                   eligible=eligible,
+                                   prev_close=prev_close,
+                                   reason_code=reason_code)
         # Срок роли: последний допустимый бар first_active+zone_ttl-1.
         if bar.idx > z.first_active_idx + self.cfg.zone_ttl - 1:
             return self.on_expire(bar)
-        # BREAK_CONFIRMED не терминален: обратная роль с break_idx+1.
-        if z.state is ZoneState.BROKEN:
-            if z.break_idx is not None and bar.idx <= z.break_idx:
-                return self._unchanged(z)
-            if z.break_idx is None or bar.idx != z.break_idx + 1:
-                return self._expire(bar, z, "EXPIRED")
-            return self._activate_flip(bar, z)
         # Заморозка A перед первым контактом или серией пробоя.
         if z.frozen_atr is None and atr is not None:
             z = replace(z, frozen_atr=atr)
@@ -502,6 +571,37 @@ class ZoneLifecycleEngine:
         # 3) Исходная роль.
         return self._source_step(bar, z, x, prev_close, eligible)
 
+    def _on_broken(self, bar: Bar, z, *, extreme: Optional[D],
+                   eligible: bool, prev_close: Optional[D],
+                   reason_code: str) -> ZoneStep:
+        """BREAK_CONFIRMED -> обратная роль на break_idx+1 (A09).
+
+        Бар break+1 обрабатывается ровно один раз: активация новой роли
+        и, если условия выполнены, контакт/отбой на этой же свече."""
+        if z.break_idx is not None and bar.idx <= z.break_idx:
+            return self._unchanged(z)
+        if z.break_idx is None or bar.idx != z.break_idx + 1:
+            return self._expire(bar, z, "EXPIRED")
+        nz = self._make_flip(bar, z)
+        self._start_idx = bar.idx
+        self._crossed = []
+        self._decision_idx = None
+        x = extreme if extreme is not None else (
+            bar.l if nz.side is Side.LONG else bar.h)
+        step = self._flip_step(bar, nz, x, prev_close, eligible,
+                               reason_code)
+        if step.changed:
+            self.zone = step.zone
+            if step.event is not None:
+                ev = replace(step.event, before=z.state)
+                return ZoneStep(zone=step.zone, event=ev, changed=True)
+            return step
+        self.zone = nz
+        ev = self._event(nz, bar, before=z.state, after=nz.state,
+                         interaction=Interaction.BREAK,
+                         reason="FLIP_ACTIVE")
+        return ZoneStep(zone=nz, event=ev, changed=True)
+
     def on_expire(self, bar: Bar) -> ZoneStep:
         """Срок жизни зоны: последний допустимый бар
         first_active_idx+zone_ttl-1 (первый недопустимый — сам срок)."""
@@ -524,8 +624,9 @@ class ZoneLifecycleEngine:
 
     # ------------------------------------------------------ переходы
 
-    def _activate_flip(self, bar: Bar, z) -> ZoneStep:
-        nz = replace(
+    def _make_flip(self, bar: Bar, z):
+        """Новая обратная роль с тем же ценами, новой версией и сроком."""
+        return replace(
             z, state=ZoneState.FLIP_ACTIVE,
             side=Side.SHORT if z.side is Side.LONG else Side.LONG,
             zone_kind=_FLIP_KIND.get(z.zone_kind, ZoneKind.FLIP),
@@ -533,17 +634,12 @@ class ZoneLifecycleEngine:
             first_active_idx=bar.idx,
             expires_idx=bar.idx + self.cfg.zone_ttl - 1,
             test_no=0, test_start=None, deviation_start=None,
-            extreme=None, break_run=0, rearmed=False)
-        self._start_idx = bar.idx
-        self._crossed = []
-        self._decision_idx = None
-        return self._step(nz, bar, before=z.state,
-                          interaction=Interaction.BREAK,
-                          reason="FLIP_ACTIVE")
+            extreme=None, break_run=0, break_idx=None, rearmed=False)
 
     def _maybe_rearm(self, bar: Bar, z, *, is_flip: bool) -> ZoneStep:
         """Повторный взвод — только отдельным более поздним баром целиком
-        снаружи со стороны подхода."""
+        снаружи со стороны подхода; начинает новый эпизод (A09: ATR
+        эпизода сбрасывается)."""
         if self._decision_idx is not None and bar.idx <= self._decision_idx:
             return self._unchanged(z)
         full_exit = (bar.l > z.hi) if z.side is Side.LONG else \
@@ -554,7 +650,7 @@ class ZoneLifecycleEngine:
         nz = replace(
             z, state=ZoneState.FLIP_ACTIVE if is_flip else ZoneState.ACTIVE,
             extreme=None, test_start=None, deviation_start=None,
-            break_run=0, rearmed=True)
+            frozen_atr=None, break_run=0, rearmed=True)
         self._crossed = []
         return self._step(nz, bar, before=before,
                           interaction=Interaction.CONTACT,
@@ -590,11 +686,15 @@ class ZoneLifecycleEngine:
                     return self._unchanged(z)
                 if z.side is Side.SHORT and not (prev_close < z.lo):
                     return self._unchanged(z)
-            # Касание зоны экстремумом.
-            if z.side is Side.LONG and x > z.hi:
-                return self._unchanged(z)
-            if z.side is Side.SHORT and x < z.lo:
-                return self._unchanged(z)
+            # A09: контакт требует реального пересечения зоны баром
+            # (LONG: L≤b и H≥a; SHORT: H≥a и L≤b) — полный гэп целиком
+            # за зоной не тест, учитывается только серия пробоя.
+            if z.side is Side.LONG:
+                if x > z.hi or bar.h < z.lo:
+                    return self._unchanged(z)
+            else:
+                if x < z.lo or bar.l > z.hi:
+                    return self._unchanged(z)
             # Первый контакт: TESTED, j, test_no+1, extreme.
             self._crossed = []
             nz = replace(z, state=ZoneState.TESTED,
@@ -713,35 +813,51 @@ class ZoneLifecycleEngine:
 
     def _flip_step(self, bar: Bar, z, x: D, prev_close: Optional[D],
                    eligible: bool, reason_code: str) -> ZoneStep:
-        """Перевёрнутая роль: ёмкость q·w+δ, срок j+reaction_bars."""
+        """Перевёрнутая роль: ёмкость q·w+δ, срок j+reaction_bars.
+
+        A09: отмена роли по дальней границе проверяется во всех
+        состояниях (включая WAIT_EXIT/RETESTED) до повторного взвода;
+        в первом контакте требуется подход и пересечение зоны баром;
+        в идущем эпизоде сначала накапливается экстремум (отбой не
+        теряется при y<0 по отдельному бару)."""
         st = z.state
         a = z.frozen_atr
         w = z.hi - z.lo
+        extra = (min(self.cfg.retest_tol_atr, self.cfg.max_dev_atr) * a
+                 if a is not None else _ZERO)
         if st in (ZoneState.WAIT_EXIT, ZoneState.RETESTED):
-            step = self._maybe_rearm(bar, z, is_flip=True)
-            return step
+            # Повторный выход по текущим L,H: y>w+δ отменяет роль.
+            y = (z.hi - x) if z.side is Side.LONG else (x - z.lo)
+            if y > w + extra:
+                nz = replace(z, state=ZoneState.INVALID)
+                return self._step(nz, bar, before=st,
+                                  interaction=Interaction.DEV,
+                                  reason="FLIP_INVALIDATED",
+                                  extreme=x)
+            return self._maybe_rearm(bar, z, is_flip=True)
         # FLIP_ACTIVE
-        y = (z.hi - x) if z.side is Side.LONG else (x - z.lo)
-        if y < 0:
-            return self._unchanged(z)
-        extra = min(self.cfg.retest_tol_atr, self.cfg.max_dev_atr) * a
-        if y > w + extra:
-            before = st
-            nz = replace(z, state=ZoneState.INVALID)
-            return self._step(nz, bar, before=before,
-                              interaction=Interaction.DEV,
-                              reason="FLIP_INVALIDATED")
         if z.test_start is None:
-            # Первый обратный контакт: подход с новой стороны и касание.
+            y = (z.hi - x) if z.side is Side.LONG else (x - z.lo)
+            if y < 0:
+                return self._unchanged(z)
+            if y > w + extra:
+                nz = replace(z, state=ZoneState.INVALID)
+                return self._step(nz, bar, before=st,
+                                  interaction=Interaction.DEV,
+                                  reason="FLIP_INVALIDATED")
+            # Первый обратный контакт: подход с новой стороны и
+            # фактическое пересечение зоны.
             if prev_close is not None:
                 if z.side is Side.LONG and not (prev_close > z.hi):
                     return self._unchanged(z)
                 if z.side is Side.SHORT and not (prev_close < z.lo):
                     return self._unchanged(z)
-            if z.side is Side.LONG and x > z.hi:
-                return self._unchanged(z)
-            if z.side is Side.SHORT and x < z.lo:
-                return self._unchanged(z)
+            if z.side is Side.LONG:
+                if x > z.hi or bar.h < z.lo:
+                    return self._unchanged(z)
+            else:
+                if x < z.lo or bar.l > z.hi:
+                    return self._unchanged(z)
             self._crossed = []
             nz = replace(z, test_no=z.test_no + 1, test_start=bar.idx,
                          extreme=x)
@@ -749,9 +865,10 @@ class ZoneLifecycleEngine:
             crossed = self._crossed_add(f)
             return self._decide_flip(bar, nz, x, y, w, extra, before=st,
                                      first=True, eligible=eligible,
-                                     f_store=f_store, bucket=fill_bucket(f, self.cfg),
+                                     f_store=f_store,
+                                     bucket=fill_bucket(f, self.cfg),
                                      crossed=crossed)
-        # Эпизод уже идёт: экстремум удерживается до отбоя.
+        # Эпизод уже идёт: экстремум накапливается до отбоя.
         if z.extreme is not None:
             x = min(z.extreme, x) if z.side is Side.LONG else \
                 max(z.extreme, x)

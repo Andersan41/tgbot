@@ -11,7 +11,8 @@ from decimal import Decimal as D
 from typing import Optional, Sequence
 
 from .contracts import (
-    Bar, Interaction, RangeState, RangeZoneConfig, Side, TF, record_id,
+    Bar, Interaction, RangeState, RangeZoneConfig, Side, TF, as_utc, duration,
+    record_id,
 )
 
 __all__ = [
@@ -219,17 +220,24 @@ class RangeEngine:
         self._pivot_need: Optional[int] = None
         # окно отклонения (reclaim_window, A06)
         self._atr_prev: Optional[D] = None          # A последнего BOS
+        self._last_positive_atr: Optional[D] = None  # последний положительный ATR
         self._deviation_start: Optional[int] = None  # d — первый выход
         self._deviation_dir: Optional[str] = None   # "above" | "below"
         self._deviation_run: int = 0                # серия за буфером
         self._deviation_atr: Optional[D] = None     # A, заморожен на d
         self._deviation_high: Optional[D] = None    # максимум H эпизода
         self._deviation_low: Optional[D] = None     # минимум L эпизода
+        self._deviation_high_idx: Optional[int] = None
+        self._deviation_low_idx: Optional[int] = None
+        # A05: явный запрет новых входов после гэпа до новой разметки.
+        self.gap_ban = False
         # контекст родителя (каскад)
         self._parent_lost = False
         self._parent_contact_done = False
         self.parent_snapshot: Optional[dict] = None
         self._parent_wait_idx: Optional[int] = None
+        self._parent_wait_utc: Optional[datetime] = None
+        self.parent_contact_utc: Optional[datetime] = None
         self._events: list = []
 
     # ------------------------------------------------------------- утилиты
@@ -258,8 +266,17 @@ class RangeEngine:
     # --------------------------------------------------------- вход событий
 
     def note_parent(self, parent_ref: Optional[tuple],
-                    lost: bool) -> None:
-        """Родительский контекст (каскад). lost=True — родитель потерян."""
+                    lost: bool, *, w1_parent_ref: Optional[tuple] = None) -> None:
+        """Родительский контекст (каскад). lost=True — родитель потерян.
+
+        A07: при утрате D1 поднимаем проверку к живой W1 (`w1_parent_ref`);
+        если пригодного родителя нет — SEEK."""
+        if lost and w1_parent_ref is not None:
+            self.parent_ref = w1_parent_ref
+            self._parent_lost = False
+            if self.state is RangeState.WAIT_PARENT:
+                self._parent_contact_done = False
+            return
         self.parent_ref = parent_ref
         self._parent_lost = lost
         if lost and self.state is RangeState.WAIT_PARENT:
@@ -267,24 +284,31 @@ class RangeEngine:
             self.cause_id = "PARENT_LOST"
 
     def note_parent_contact(self, *, at_idx: Optional[int] = None,
+                            at_utc: Optional[datetime] = None,
                             price: Optional[D] = None,
                             parent_low: Optional[D] = None,
                             parent_high: Optional[D] = None) -> bool:
-        """Закрытый контакт родителя (D1) в нужной половине (A07).
+        """Закрытый контакт родителя (D1/W1) в нужной половине (A07).
 
-        LONG — нижняя половина D1, SHORT — верхняя. `fresh_only` требует
-        новый контакт строго позже бара слома; `active_known` допускает
-        ещё активный прежний контакт с доказанным временем. Возвращает
-        True, только если контакт принят."""
+        LONG — нижняя половина, SHORT — верхняя. `fresh_only` требует
+        новый контакт строго позже бара слома; при заданных UTC время
+        сравнивается по UTC (индексы D1 и H4 несопоставимы по шкале).
+        `active_known` допускает ещё активный прежний контакт с
+        доказанным временем. Возвращает True, только если контакт принят."""
         if self.state is not RangeState.WAIT_PARENT:
             return False
-        if at_idx is None or price is None or parent_low is None \
-                or parent_high is None:
+        if at_idx is None and at_utc is None:
+            return False
+        if price is None or parent_low is None or parent_high is None:
             return False
         if parent_high < parent_low or not (parent_low <= price <= parent_high):
             return False
         if self.cfg.parent_contact == "fresh_only":
-            if self._parent_wait_idx is None or at_idx <= self._parent_wait_idx:
+            if at_utc is not None and self._parent_wait_utc is not None:
+                if as_utc(at_utc) <= self._parent_wait_utc:
+                    return False
+            elif self._parent_wait_idx is None or at_idx is None \
+                    or at_idx <= self._parent_wait_idx:
                 return False
         mid = (parent_low + parent_high) / 2
         if self.side is Side.LONG:
@@ -294,7 +318,36 @@ class RangeEngine:
             if price < mid:              # SHORT: только верхняя половина D1
                 return False
         self._parent_contact_done = True
+        if at_utc is not None:
+            self.parent_contact_utc = as_utc(at_utc)
         return True
+
+    # ---------------------------------------------------- окна pivot (A04)
+
+    def _pivot_edges(self, anchor: AnchorEpisode, side: Side) -> list:
+        """Рёбра опоры, чьи окна должны быть доказаны: (idx, price, high)."""
+        if side is Side.LONG:
+            edges = [(anchor.extreme_idx, anchor.extreme_price, False)]
+            if anchor.seg_high is not None and anchor.seg_high_idx is not None:
+                edges.append((anchor.seg_high_idx, anchor.seg_high, True))
+            return edges
+        edges = [(anchor.extreme_idx, anchor.extreme_price, True)]
+        if anchor.seg_low is not None and anchor.seg_low_idx is not None:
+            edges.append((anchor.seg_low_idx, anchor.seg_low, False))
+        return edges
+
+    def _pivot_window_violated(self, bar: Bar, anchor: AnchorEpisode,
+                               side: Side) -> bool:
+        """Правый бар в окне pivot нарушает экстремум (окно ложно)."""
+        r = self.cfg.fractal_lr[1]
+        for idx, price, is_high in self._pivot_edges(anchor, side):
+            if idx < bar.idx <= idx + r:
+                if is_high:
+                    if bar.h >= price:
+                        return True
+                elif bar.l <= price:
+                    return True
+        return False
 
     # ------------------------------------------------------------- BOS
 
@@ -307,10 +360,14 @@ class RangeEngine:
         """Пробой: заморозка цели, цикл, выбор опоры и переходы SEEK."""
         out: list = []
         # В WAIT_PARENT новый BOS не допускается до закрытого контакта
-        # родителя; цель при этом не потребляется (A07).
-        if self.state is RangeState.WAIT_PARENT and \
-                not self._parent_contact_done:
-            return out
+        # родителя и только на последующих H4 (idx > бара слома, A07);
+        # цель при этом не потребляется.
+        if self.state is RangeState.WAIT_PARENT:
+            if not self._parent_contact_done:
+                return out
+            if self._parent_wait_idx is not None \
+                    and bar.idx <= self._parent_wait_idx:
+                return out
         # Потреблённая цель не переиспользуется ни в одном состоянии (A03):
         # цикл считает только разные цели.
         if target_id in self._consumed_targets:
@@ -323,6 +380,8 @@ class RangeEngine:
         # Известный ATR версии — база заморозки u/v окна отклонения (A06).
         if atr_prev is not None:
             self._atr_prev = atr_prev
+            if atr_prev > 0:
+                self._last_positive_atr = atr_prev
         # Цикл: противоположный BOS обнуляет серию.
         if self._cycle_dir is not None and self._cycle_dir != direction:
             self._cycle_count = 0
@@ -356,15 +415,27 @@ class RangeEngine:
         self._stretch_from = None
         self.pending_since = None
         self.expires_idx = None
+        # A03: новая гипотеза не наследует ID/сроки/окно прежней версии.
+        self.range_id = ""
+        self.transition = None
+        self._deviation_start = None
+        self._deviation_dir = None
+        self._deviation_run = 0
+        self._deviation_atr = None
+        self._deviation_high = None
+        self._deviation_low = None
+        self._deviation_high_idx = None
+        self._deviation_low_idx = None
+        self.gap_ban = False
 
         side = Side.LONG if direction == "up" else Side.SHORT
         self.side = side
         self.left_low_id = left_low_id
         self.left_high_id = left_high_id
-        self.anchor_ref_ts = bar.open_ts
         # Выбор опорного эпизода (last_interaction_stretch и др.)
         anchor = self._select_anchor(episodes, bar, side)
         if anchor is None:
+            self.anchor_ref_ts = None
             self.state = RangeState.PENDING_STRETCH
             self._stretch_from = bar.idx
             self._missing_edge = "both"
@@ -373,18 +444,29 @@ class RangeEngine:
             out.append(self._emit(Interaction.SWEEP.value, bar.idx,
                                   "no_anchor"))
             return out
-        self.range_id = self._new_range_id(bar.idx, side, target_id)
+        # A03: происхождение диапазона датировано опорной свечей
+        # (открытие бара экстремума опоры), а не баром BOS.
+        self.anchor_ref_ts = bar.open_ts - duration(self.tf) * (
+            bar.idx - anchor.extreme_idx)
         # Оба края требуют реального подтверждения правыми барами
         # (anchor_confirm=both_pivots); on_bos даёт границы сразу (A03).
         if self.cfg.anchor_confirm == "both_pivots":
-            edge_idx = [anchor.extreme_idx]
-            if anchor.seg_high_idx is not None:
-                edge_idx.append(anchor.seg_high_idx)
-            if anchor.seg_low_idx is not None:
-                edge_idx.append(anchor.seg_low_idx)
+            # A04: окно pivot должно быть истинно уже на баре b; иначе
+            # опора не доказана и гипотеза не получает ID/ACTIVE.
+            if self._pivot_window_violated(bar, anchor, side):
+                self.state = RangeState.PENDING_STRETCH
+                self._stretch_from = bar.idx
+                self._missing_edge = "both"
+                self._both_established_at = None
+                self.pending_since = bar.idx
+                out.append(self._emit(Interaction.SWEEP.value, bar.idx,
+                                      "no_anchor"))
+                return out
+            edges = self._pivot_edges(anchor, side)
             need = max([bar.idx] +
-                       [i + self.cfg.fractal_lr[1] for i in edge_idx])
+                       [i + self.cfg.fractal_lr[1] for i, _, _ in edges])
             if need > bar.idx:
+                self.range_id = self._new_range_id(bar.idx, side, target_id)
                 self.state = RangeState.WAIT_PIVOT
                 self._pending_anchor = anchor
                 self._pivot_need = need
@@ -393,6 +475,7 @@ class RangeEngine:
                 self.expires_idx = bar.idx + self.cfg.stretch_ttl
                 out.append(self._emit("WAIT_PIVOT", bar.idx, "right_bars"))
                 return out
+        self.range_id = self._new_range_id(bar.idx, side, target_id)
         # Границы по опоре и весь участок [a..b] — сразу на открытии b.
         self._set_bounds_from_anchor(anchor, side)
         self.pending_since = bar.idx
@@ -423,7 +506,9 @@ class RangeEngine:
             # исключает запасную ветвь — только полное отсутствие
             # известных опор доказывает отсутствие ребаланса.
             if not known and self.cfg.no_rebalance_fallback != "off":
-                return self._fallback_anchor(episodes, b, bar, side)
+                # A03: запасная ветвь — только доказанная история (t<=b),
+                # никогда по будущим эпизодам.
+                return self._fallback_anchor(known, b, bar, side)
             return None
         if self.cfg.test_selector == "extreme":
             # Самый низкий минимум LONG, самый высокий максимум SHORT;
@@ -471,18 +556,20 @@ class RangeEngine:
                                  kind="bos_bar",
                                  seg_low=lo, seg_low_idx=b)
         if mode == "first_fvg":
-            fvgs = [e for e in episodes if e.kind == "fvg"]
+            fvgs = [e for e in episodes if e.kind == "fvg" and e.t <= b]
             if not fvgs:
                 return None
             return min(fvgs, key=lambda e: e.t)
         if mode == "last_opposite":
-            if not episodes:
+            past = [e for e in episodes if e.t <= b]
+            if not past:
                 return None
-            return max(episodes, key=lambda e: e.t)
+            return max(past, key=lambda e: e.t)
         if mode == "leg_base":
-            if not episodes:
+            past = [e for e in episodes if e.t <= b]
+            if not past:
                 return None
-            return min(episodes, key=lambda e: e.extreme_idx)
+            return min(past, key=lambda e: e.extreme_idx)
         return None
 
     def _set_bounds_from_anchor(self, anchor: AnchorEpisode,
@@ -526,6 +613,9 @@ class RangeEngine:
         """Шаг по закрытому бару собственного ТФ. Возвращает события."""
         out: list = []
         self._events = out
+        # A06: положительный ATR[d-1] — база заморозки окна при выходе.
+        if atr_prev is not None and atr_prev > 0:
+            self._last_positive_atr = atr_prev
         st = self.state
         if st in (RangeState.INVALIDATED, RangeState.EXPIRED,
                   RangeState.COMPLETED):
@@ -538,7 +628,7 @@ class RangeEngine:
             out.extend(self._on_pending_bar(bar))
             return out
         if st is RangeState.ACTIVE:
-            out.extend(self._on_active_bar(bar))
+            out.extend(self._on_active_bar(bar, atr_prev))
             return out
         if st is RangeState.DEVIATING:
             out.extend(self._on_deviating_bar(bar))
@@ -570,44 +660,73 @@ class RangeEngine:
                 return out
             # Подтверждение опоры правыми барами -> растяжение. Обе
             # стороны должны быть подтверждены реально: need хранит
-            # max(b, idx+правых баров) по известным краям (A03).
+            # max(b, idx+правых баров) по обоим краям (A04).
             if self._pending_anchor is None:
                 return out
-            need = self._pivot_need
-            if need is None:
-                need = self._pending_anchor.extreme_idx + \
-                    self.cfg.fractal_lr[1]
-            if bar.idx < need:
-                # Дедлайн без подтверждения: на b+stretch_ttl ожидание
-                # закрывается тем же сроком, что и растяжение (A04).
-                if self.expires_idx is not None and \
-                        bar.idx >= self.expires_idx:
-                    self.state = RangeState.EXPIRED
-                    out.append(self._emit(Interaction.EXPIRED.value,
-                                          bar.idx, "pivot_timeout"))
-                return out
-            anchor = self._pending_anchor
-            self._pending_anchor = None
-            self._pivot_need = None
-            self._set_bounds_from_anchor(anchor, self.side)
-            self.state = RangeState.PENDING_STRETCH
-            # Срок НЕ продлевается: _stretch_from хранит исходный b,
-            # новые экстремумы таймер не сдвигают (A04).
-            out.append(self._emit("WAIT_PIVOT", bar.idx,
-                                  "pivot_confirmed"))
-        # Растяжение недостающего края по экстремумам баров.
-        if self._missing_edge in ("high", "both"):
-            if self.dr_high is None:
+            if self._pivot_window_violated(bar, self._pending_anchor,
+                                           self.side):
+                # Окно pivot ложно: опора не доказана, маска both —
+                # гипотеза без опоры не может стать ACTIVE и истекает.
+                self._pending_anchor = None
+                self._pivot_need = None
+                self.state = RangeState.PENDING_STRETCH
+                self._missing_edge = "both"
+                self._fixed_edge = None
+                self._both_established_at = None
+                self.range_id = ""
+                self.anchor_ref_ts = None
+                self.dr_low = None
+                self.dr_high = None
+                self.eq = None
+                self.low_idx = None
+                self.high_idx = None
+                out.append(self._emit("WAIT_PIVOT", bar.idx,
+                                      "pivot_false"))
+            else:
+                need = self._pivot_need
+                if need is None:
+                    need = max(
+                        [self._stretch_from or bar.idx] +
+                        [i + self.cfg.fractal_lr[1]
+                         for i, _, _ in self._pivot_edges(
+                             self._pending_anchor, self.side)])
+                if bar.idx < need:
+                    # Дедлайн без подтверждения: на b+stretch_ttl ожидание
+                    # закрывается тем же сроком, что и растяжение (A04).
+                    if self.expires_idx is not None and \
+                            bar.idx >= self.expires_idx:
+                        self.state = RangeState.EXPIRED
+                        out.append(self._emit(Interaction.EXPIRED.value,
+                                              bar.idx, "pivot_timeout"))
+                    return out
+                anchor = self._pending_anchor
+                self._pending_anchor = None
+                self._pivot_need = None
+                self._set_bounds_from_anchor(anchor, self.side)
+                self.state = RangeState.PENDING_STRETCH
+                # Срок НЕ продлевается: _stretch_from хранит исходный b,
+                # новые экстремумы таймер не сдвигают (A04).
+                out.append(self._emit("WAIT_PIVOT", bar.idx,
+                                      "pivot_confirmed"))
+        # Растяжение краёв по экстремумам баров (A05: индекс края
+        # обновляется вместе с ценой). Фиксированный край опоры не
+        # растягивается; после установки растягиваемый край продолжает
+        # следовать новым экстремумам до контакта.
+        stretch_high = self._missing_edge in ("high", "both") or (
+            self._missing_edge is None and self._fixed_edge != "high")
+        stretch_low = self._missing_edge in ("low", "both") or (
+            self._missing_edge is None and self._fixed_edge != "low")
+        if stretch_high:
+            if self.dr_high is None or bar.h > self.dr_high:
                 self.dr_high = bar.h
-            else:
-                self.dr_high = max(self.dr_high, bar.h)
-        if self._missing_edge in ("low", "both"):
-            if self.dr_low is None:
+                self.high_idx = bar.idx
+        if stretch_low:
+            if self.dr_low is None or bar.l < self.dr_low:
                 self.dr_low = bar.l
-            else:
-                self.dr_low = min(self.dr_low, bar.l)
-        # Край дотянут из баров — считаем его установленным.
-        if self._missing_edge is not None and \
+                self.low_idx = bar.idx
+        # Край дотянут из баров — считаем его установленным (A04: маска
+        # both без опоры не снимается фактом заполнения цен).
+        if self._missing_edge in ("high", "low") and \
                 self.dr_low is not None and self.dr_high is not None:
             self._missing_edge = None
             if self._fixed_edge is None:
@@ -669,9 +788,15 @@ class RangeEngine:
                 return out
             if bar.l < self.dr_low:
                 if self.cfg.stretch_side == "both_until_contact":
+                    # A04: замена начала движения после BOS требует
+                    # свежего BOS за новой целью.
                     self.dr_low = min(self.dr_low, bar.l)
-                    self._missing_edge = "low"
+                    self.low_idx = bar.idx
+                    self._missing_edge = None
                     self._fixed_edge = None
+                    self._pending_anchor = None
+                    self._pivot_need = None
+                    self.state = RangeState.SEEK
                     self.version += 1
                     out.append(self._emit("EDGE_RESET", bar.idx,
                                           "wick_both_until_contact"))
@@ -693,8 +818,12 @@ class RangeEngine:
         if bar.h > self.dr_high:
             if self.cfg.stretch_side == "both_until_contact":
                 self.dr_high = max(self.dr_high, bar.h)
-                self._missing_edge = "high"
+                self.high_idx = bar.idx
+                self._missing_edge = None
                 self._fixed_edge = None
+                self._pending_anchor = None
+                self._pivot_need = None
+                self.state = RangeState.SEEK
                 self.version += 1
                 out.append(self._emit("EDGE_RESET", bar.idx,
                                       "wick_both_until_contact"))
@@ -731,7 +860,7 @@ class RangeEngine:
         return False
 
     # -- ACTIVE
-    def _on_active_bar(self, bar: Bar) -> list:
+    def _on_active_bar(self, bar: Bar, atr_prev: Optional[D] = None) -> list:
         out: list = []
         assert self.dr_low is not None and self.dr_high is not None
         d, u = self.dr_low, self.dr_high
@@ -739,11 +868,12 @@ class RangeEngine:
         # расширения; применяется ровно одна ветвь (A05, 3.3).
         if bar.c > u:
             if self.cfg.dr_break_mode == "reclaim_window":
-                return self._break_or_deviate(bar, "above")
+                return self._break_or_deviate(bar, "above", atr_prev)
             if self.side is Side.LONG:
                 # Завершение по направлению на этом же закрытии — без
                 # ручного complete() и без расширения края.
                 self.state = RangeState.COMPLETED
+                self.gap_ban = False
                 self.version += 1
                 out.append(self._emit("COMPLETED", bar.idx,
                                       "close_above"))
@@ -751,72 +881,105 @@ class RangeEngine:
             return self._invalidate(bar, "close_above")
         if bar.c < d:
             if self.cfg.dr_break_mode == "reclaim_window":
-                return self._break_or_deviate(bar, "below")
+                return self._break_or_deviate(bar, "below", atr_prev)
             if self.side is Side.SHORT:
                 self.state = RangeState.COMPLETED
+                self.gap_ban = False
                 self.version += 1
                 out.append(self._emit("COMPLETED", bar.idx,
                                       "close_below"))
                 return out
             return self._invalidate(bar, "close_below")
         # D ≤ C ≤ U: гэп только при открытии снаружи, без ветви тени.
+        # A05 (3.3): старые края сохраняются, ACTIVE остаётся, но новые
+        # входы явно запрещены до новой разметки.
         if bar.o < d:
+            self.gap_ban = True
             out.append(self._emit("GAP", bar.idx, "open_below"))
             return out
         if bar.o > u:
+            self.gap_ban = True
             out.append(self._emit("GAP", bar.idx, "open_above"))
             return out
-        # Оба конца тела внутри включительно — ветви теней.
+        # Оба конца тела внутри включительно — ветви теней (A05: индекс
+        # края обновляется вместе с ценой и версией).
         above = bar.h > u
         below = bar.l < d
         if above and below:
             if self.cfg.both_wicks == "pause":
                 self.state = RangeState.SEEK
+                self.gap_ban = False
                 self.version += 1
                 out.append(self._emit(Interaction.EXPAND.value, bar.idx,
                                       "both_wicks_pause"))
             else:  # expand_both: оба края на тень, без входа на этом баре
                 self.dr_high = bar.h
                 self.dr_low = bar.l
+                self.high_idx = bar.idx
+                self.low_idx = bar.idx
+                self.gap_ban = False
                 self._recompute_eq()
                 self.version += 1
+                self.cause_id = record_id("wick", self.range_id,
+                                          str(self.version), "expand_both",
+                                          str(bar.idx))
                 out.append(self._emit(Interaction.EXPAND.value, bar.idx,
                                       "expand_both"))
             return out
         if above:
             self.dr_high = bar.h
+            self.high_idx = bar.idx
+            self.gap_ban = False
             self._recompute_eq()
             self.version += 1
+            self.cause_id = record_id("wick", self.range_id,
+                                      str(self.version), "wick_high",
+                                      str(bar.idx))
             out.append(self._emit(Interaction.EXPAND.value, bar.idx,
                                   "wick_high"))
             return out
         if below:
             self.dr_low = bar.l
+            self.low_idx = bar.idx
+            self.gap_ban = False
             self._recompute_eq()
             self.version += 1
+            self.cause_id = record_id("wick", self.range_id,
+                                      str(self.version), "wick_low",
+                                      str(bar.idx))
             out.append(self._emit(Interaction.EXPAND.value, bar.idx,
                                   "wick_low"))
             return out
         return out   # оба внутри без выхода тенью: версию сохранить
 
-    def _break_or_deviate(self, bar: Bar, where: str) -> list:
+    def _break_or_deviate(self, bar: Bar, where: str,
+                          atr_prev: Optional[D] = None) -> list:
         out: list = []
         if self.cfg.dr_break_mode == "immediate":
             return self._invalidate(bar, f"close_{where}")
-        # reclaim_window -> DEVIATING со старыми краями. Параметры окна
-        # замораживаются на первом выходе d (A06): ATR (u, v), срок и
-        # экстремумы эпизода считаются от старой границы.
-        a = self._atr_prev if self._atr_prev is not None else D("0")
+        # reclaim_window -> DEVIATING со старыми краями. A06: на первом
+        # выходе d один раз замораживаем положительный ATR[d-1] (u, v),
+        # срок и экстремумы эпизода считаются от старой границы.
+        if atr_prev is not None and atr_prev > 0:
+            a = atr_prev
+        elif self._last_positive_atr is not None and \
+                self._last_positive_atr > 0:
+            a = self._last_positive_atr
+        else:
+            raise ValueError("RZ_ATR_REQUIRED")
         v = self.cfg.break_buf_atr * a
         beyond = (bar.c > self.dr_high + v) if where == "above" \
             else (bar.c < self.dr_low - v)
         self.state = RangeState.DEVIATING
         self.transition = Interaction.RANGE_DEV
+        self.gap_ban = False
         self._deviation_start = bar.idx
         self._deviation_dir = where
         self._deviation_atr = a
         self._deviation_high = bar.h
         self._deviation_low = bar.l
+        self._deviation_high_idx = bar.idx
+        self._deviation_low_idx = bar.idx
         self._deviation_run = 1 if beyond else 0
         self.version += 1
         out.append(self._emit("DEVIATING", bar.idx, f"close_{where}"))
@@ -835,8 +998,12 @@ class RangeEngine:
         n = self.cfg.max_dev_bars                    # серия и срок возврата
         above = self._deviation_dir == "above"
         # Экстремум эпизода — обе тени с момента первого выхода.
-        self._deviation_high = max(self._deviation_high, bar.h)
-        self._deviation_low = min(self._deviation_low, bar.l)
+        if bar.h > self._deviation_high:
+            self._deviation_high = bar.h
+            self._deviation_high_idx = bar.idx
+        if bar.l < self._deviation_low:
+            self._deviation_low = bar.l
+            self._deviation_low_idx = bar.idx
         # 1) Приоритет подтверждённого пробоя: серия строго за буфером
         #    (равенство и полоса серию гасят, но не подтверждают).
         if (bar.c > dhi + v) if above else (bar.c < dlo - v):
@@ -844,25 +1011,32 @@ class RangeEngine:
             if self._deviation_run > n:
                 with_dir = (above and self.side is Side.LONG) or \
                            (not above and self.side is Side.SHORT)
-                self.version += 1
                 if with_dir:
+                    self.version += 1
                     self.state = RangeState.COMPLETED
                     out.append(self._emit("COMPLETED", bar.idx, "dev_break"))
-                else:
-                    self.state = RangeState.INVALIDATED
-                    self.transition = Interaction.INVALID
-                    out.append(self._emit(Interaction.INVALID.value, bar.idx,
-                                          "dev_break"))
+                    return out
+                # A07: тот же переход слома, что и в immediate (эскалация
+                # WAIT_PARENT при живом родителе).
+                return self._invalidate(bar, "dev_break")
             return out
         self._deviation_run = 0
         # 2) Возврат через весь DR за противоположную сторону отменяет
-        #    гипотезу без сделки (3.3).
-        if (bar.c < dlo) if above else (bar.c > dhi):
+        #    гипотезу без сделки (3.3); утрата противоположного края
+        #    эпизодом также запрещает возврат (A06).
+        opposite_lost = (self._deviation_low < dlo) if above \
+            else (self._deviation_high > dhi)
+        if ((bar.c < dlo) if above else (bar.c > dhi)) or opposite_lost:
             self.state = RangeState.SEEK
             out.append(self._emit("DEV_CANCEL", bar.idx, "through_dr"))
             return out
-        # 3) Возврат: уровень реально пересечён и не дальше противоположного.
-        if (dlo <= bar.c < dhi) if above else (dlo < bar.c <= dhi):
+        # 3) Возврат: старый уровень реально пересечён баром и цена
+        #    внутри, не дальше противоположного (A06).
+        if above:
+            crossed = dlo <= bar.c < dhi and bar.h >= dhi
+        else:
+            crossed = dlo < bar.c <= dhi and bar.l <= dlo
+        if crossed:
             if bar.idx > d + n:
                 # Запоздалое решение: срок считается только от первого выхода.
                 self.state = RangeState.SEEK
@@ -879,6 +1053,10 @@ class RangeEngine:
             # Возврат доказан: поглощаем экстремум эпизода, новая версия.
             self.dr_low = min(dlo, self._deviation_low)
             self.dr_high = max(dhi, self._deviation_high)
+            if above and self._deviation_high_idx is not None:
+                self.high_idx = self._deviation_high_idx
+            if not above and self._deviation_low_idx is not None:
+                self.low_idx = self._deviation_low_idx
             self._recompute_eq()
             self.state = RangeState.ACTIVE
             self.transition = Interaction.RANGE_DEV
@@ -902,6 +1080,7 @@ class RangeEngine:
         out: list = []
         self.version += 1
         self.transition = Interaction.INVALID
+        self.gap_ban = False
         if (self.cfg.invalidation_policy == "escalate_x_plus_1"
                 and self.parent_ref is not None and not self._parent_lost):
             out.append(self._emit(Interaction.INVALID.value, bar.idx, detail))
@@ -912,6 +1091,8 @@ class RangeEngine:
             self.state = RangeState.WAIT_PARENT
             self._parent_contact_done = False
             self._parent_wait_idx = bar.idx
+            self._parent_wait_utc = bar.open_ts + duration(self.tf)
+            self.parent_contact_utc = None
             return out
         self.state = RangeState.INVALIDATED
         out.append(self._emit(Interaction.INVALID.value, bar.idx, detail))
@@ -953,12 +1134,14 @@ class RangeEngine:
             "transition": self.transition,
             "cause_id": self.cause_id,
             "parent_ref": self.parent_ref,
+            "gap_ban": self.gap_ban,
         }
 
     def complete(self, bar: Bar, new_side: Optional[Side] = None) -> list:
         """Завершение по направлению (COMPLETED)."""
         out: list = []
         self.state = RangeState.COMPLETED
+        self.gap_ban = False
         self.version += 1
         if new_side is not None:
             self.side = new_side

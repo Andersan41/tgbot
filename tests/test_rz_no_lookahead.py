@@ -165,14 +165,15 @@ def test_fvg_causality_confirmation_bar():
     # причинностью по закрытию i+1.
     def b(idx, o, h, l, c):
         return rz.Bar(symbol="BTC/USDT", tf=rz.TF.H1, idx=idx,
-                      open_ts=BASE + timedelta(hours=idx),
+                      open_ts=rz.utc(1970, 1, 1) + timedelta(hours=idx),
                       o=D(o), h=D(h), l=D(l), c=D(c), v=D("10"),
                       present_15m=4)
     triple = [b(0, "100", "103", "99.5", "102"),
               b(1, "102", "106", "101.5", "105.5"),
               b(2, "105.6", "108", "104.5", "107.5")]
     got = rz.detect_fvg(triple, 1, CFG, atr=D("1"))
-    assert got == (D("103"), D("104.5"))
+    assert got[:2] == (D("103"), D("104.5"))
+    assert got[2] is rz.Side.LONG and got[3] == (0, 1, 2)
     assert rz.detect_fvg(triple[:3], 1, CFG, atr=D("1")) == got
     assert rz.detect_fvg(triple[:2], 1, CFG, atr=D("1")) is None
 

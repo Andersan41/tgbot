@@ -319,6 +319,11 @@ class TimeGapsState:
                 return (self.run, (), ())
             if T < self._last_T:
                 raise ValueError("RZ_TIME_ORDER")
+            # A02: после старта шаг строго 15 минут либо точная
+            # идемпотентная доставка; пропуск передаётся явно (slot=None),
+            # скачок останавливает обработку до изменения состояния.
+            if T != self._last_T + timedelta(minutes=15):
+                raise ValueError("RZ_SLOT_JUMP")
         self._last_T, self._last_slot = T, sig
 
         anchor = slot.open_ts if slot_ok else T - timedelta(minutes=15)

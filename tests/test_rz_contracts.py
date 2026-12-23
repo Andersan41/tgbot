@@ -254,8 +254,11 @@ def test_enum_values_exact():
 # ------------------------------------------------------- неизменяемые записи
 
 def _bar(**over):
-    base = dict(symbol="BTC/USDT", tf=rz.TF.H1, idx=10,
-                open_ts=rz.utc(2026, 1, 5, 10),
+    tf = over.get("tf", rz.TF.H1)
+    idx = over.get("idx", 10)
+    start = rz.utc(1970, 1, 5) if tf is rz.TF.W1 else rz.utc(1970, 1, 1)
+    base = dict(symbol="BTC/USDT", tf=tf, idx=idx,
+                open_ts=start + rz.TF_DURATION[tf] * idx,
                 o=D("100"), h=D("101"), l=D("99"), c=D("100.5"),
                 v=D("10"), present_15m=4)
     base.update(over)
@@ -425,7 +428,8 @@ def _snap_kwargs(**over):
                 range_id="r1", version=1, state=rz.RangeState.ACTIVE,
                 side=rz.Side.LONG, parent_ref=None,
                 dr_low=D("100"), dr_high=D("106"), eq=D("103"),
-                anchor_ref_ts=None, low_idx=1, high_idx=2, bos_idx=3,
+                anchor_ref_ts=rz.utc(2026, 1, 5, 5),
+                low_idx=1, high_idx=2, bos_idx=3,
                 left_low_id=None, left_high_id=None,
                 pending_since=3, expires_idx=None, transition=None,
                 cause_id="c1")
@@ -517,8 +521,9 @@ def test_zone_geometry():
     with pytest.raises(ValueError) as ei:
         rz.ZoneObject(**{**z, "lo": D("106"), "hi": D("104")})
     assert ei.value.args[0] == "RZ_BAD_ZONE_GEOMETRY"
-    # LEVEL — нулевая ширина допустима, OB — нет.
-    rz.ZoneObject(**{**z, "zone_kind": rz.ZoneKind.LEVEL,
+    # LEVEL — нулевая ширина допустима (с тем же происхождением), OB — нет.
+    rz.ZoneObject(**{**z, "origin_kind": rz.ZoneKind.LEVEL,
+                     "zone_kind": rz.ZoneKind.LEVEL,
                      "lo": D("105"), "hi": D("105")})
     with pytest.raises(ValueError) as ei:
         rz.ZoneObject(**{**z, "lo": D("105"), "hi": D("105")})
@@ -630,3 +635,179 @@ def test_utc_helpers():
     # duration по ТФ.
     assert rz.duration(rz.TF.W1).days == 7
     assert rz.duration("4h").total_seconds() == 4 * 3600
+
+
+# ------------------------------------------- A01-PATCH: сетка, ACTIVE, роли
+
+def _grid_open(idx, tf):
+    start = rz.utc(1970, 1, 5) if tf is rz.TF.W1 else rz.utc(1970, 1, 1)
+    return start + rz.TF_DURATION[tf] * idx
+
+
+def _grid_bar(tf=rz.TF.H1, idx=10, **over):
+    present = {rz.TF.M15: 1, rz.TF.H1: 4, rz.TF.H4: 16,
+               rz.TF.D1: 96, rz.TF.W1: 672}[tf]
+    base = dict(symbol="BTC/USDT", tf=tf, idx=idx,
+                open_ts=_grid_open(idx, tf),
+                o=D("100"), h=D("101"), l=D("99"), c=D("100.5"),
+                v=D("10"), present_15m=present)
+    base.update(over)
+    return rz.Bar(**base)
+
+
+def test_bar_index_time_grid_every_tf():
+    """A01 (2.1 п.5): открытие бара совпадает с его абсолютным idx на
+    сетке ТФ (эпоха 01.01.1970 UTC, для W1 — понедельник 05.01.1970).
+    Неверное открытие H4/индекс отвергаются независимо от прочих полей."""
+    assert _grid_bar(rz.TF.H1, 491001).open_ts == rz.utc(2026, 1, 5, 9)
+    assert _grid_bar(rz.TF.H4, 2).open_ts == rz.utc(1970, 1, 1, 8)
+    assert _grid_bar(rz.TF.D1, 0).open_ts == rz.utc(1970, 1, 1, 0)
+    assert _grid_bar(rz.TF.W1, 0).open_ts == rz.utc(1970, 1, 5, 0)
+    # H4, открытый в 10:00 вместо 08:00 (idx=2).
+    with pytest.raises(ValueError) as ei:
+        _grid_bar(rz.TF.H4, 2, open_ts=rz.utc(1970, 1, 1, 10))
+    assert ei.value.args[0] == "RZ_INDEX_TIME_MISMATCH"
+    # Верное время, но чужой idx.
+    with pytest.raises(ValueError) as ei:
+        _grid_bar(rz.TF.H4, 3, open_ts=rz.utc(1970, 1, 1, 8))
+    assert ei.value.args[0] == "RZ_INDEX_TIME_MISMATCH"
+    # H1 с idx на час меньше при том же открытии.
+    with pytest.raises(ValueError) as ei:
+        _grid_bar(rz.TF.H1, 491000, open_ts=rz.utc(2026, 1, 5, 9))
+    assert ei.value.args[0] == "RZ_INDEX_TIME_MISMATCH"
+    # D1 и W1: сдвиг на слот отвергается.
+    with pytest.raises(ValueError) as ei:
+        _grid_bar(rz.TF.D1, 1, open_ts=rz.utc(1970, 1, 1))
+    assert ei.value.args[0] == "RZ_INDEX_TIME_MISMATCH"
+    with pytest.raises(ValueError) as ei:
+        _grid_bar(rz.TF.W1, 1, open_ts=rz.utc(1970, 1, 5))
+    assert ei.value.args[0] == "RZ_INDEX_TIME_MISMATCH"
+    # Порядок прежних проверок сохранён: naive -> RZ_NAIVE_TIME до сетки,
+    # idx=-1 -> RZ_BAD_INDEX до сверки времени.
+    with pytest.raises(ValueError) as ei:
+        _grid_bar(rz.TF.H1, 10, open_ts=datetime(2026, 1, 5, 10))
+    assert ei.value.args[0] == "RZ_NAIVE_TIME"
+    with pytest.raises(ValueError) as ei:
+        _grid_bar(rz.TF.H4, -1, open_ts=rz.utc(1970, 1, 1, 0))
+    assert ei.value.args[0] == "RZ_BAD_INDEX"
+
+
+def test_snapshot_active_requires_id_anchor_and_edges():
+    """A01: публикуемая ACTIVE обязана иметь непустой range_id, опору
+    (anchor_ref_ts либо обе левые ссылки) и оба индекса краёв. Прежние
+    проверки стороны/границ/eq сохраняют приоритет."""
+    snap = _snap_kwargs()
+    snap["anchor_ref_ts"] = rz.utc(2026, 1, 5, 5)
+    rz.RangeSnapshot(**snap)
+    with pytest.raises(ValueError) as ei:
+        rz.RangeSnapshot(**{**snap, "range_id": ""})
+    assert ei.value.args[0] == "RZ_RANGE_ID_REQUIRED"
+    with pytest.raises(ValueError) as ei:
+        rz.RangeSnapshot(**{**snap, "anchor_ref_ts": None})
+    assert ei.value.args[0] == "RZ_ANCHOR_REQUIRED"
+    # Одной левой ссылки недостаточно.
+    with pytest.raises(ValueError) as ei:
+        rz.RangeSnapshot(**{**snap, "anchor_ref_ts": None,
+                            "left_low_id": "a", "left_high_id": None})
+    assert ei.value.args[0] == "RZ_ANCHOR_REQUIRED"
+    # Обе левые ссылки заменяют anchor_ref_ts.
+    rz.RangeSnapshot(**{**snap, "anchor_ref_ts": None,
+                        "left_low_id": "a", "left_high_id": "b"})
+    with pytest.raises(ValueError) as ei:
+        rz.RangeSnapshot(**{**snap, "low_idx": None})
+    assert ei.value.args[0] == "RZ_EDGE_IDX_REQUIRED"
+    with pytest.raises(ValueError) as ei:
+        rz.RangeSnapshot(**{**snap, "high_idx": None})
+    assert ei.value.args[0] == "RZ_EDGE_IDX_REQUIRED"
+    # Старые проверки срабатывают раньше новых кодов.
+    with pytest.raises(ValueError) as ei:
+        rz.RangeSnapshot(**{**snap, "range_id": "", "eq": D("103.01")})
+    assert ei.value.args[0] == "RZ_BAD_EQ"
+    with pytest.raises(ValueError) as ei:
+        rz.RangeSnapshot(**{**snap, "range_id": "", "side": None})
+    assert ei.value.args[0] == "RZ_RANGE_SIDE_REQUIRED"
+    with pytest.raises(ValueError) as ei:
+        rz.RangeSnapshot(**{**snap, "range_id": "",
+                            "dr_low": None, "dr_high": None, "eq": None})
+    assert ei.value.args[0] == "RZ_RANGE_BOUNDS_REQUIRED"
+    # Не-ACTIVE снимок вправе не иметь ID/опоры/индексов.
+    seek = _snap(state=rz.RangeState.SEEK, side=None, dr_low=None,
+                 dr_high=None, eq=None, pending_since=None, range_id="",
+                 anchor_ref_ts=None, low_idx=None, high_idx=None)
+    assert seek.range_id == "" and seek.low_idx is None
+
+
+def test_zone_role_version_and_time_order():
+    """A01: validate_zone проверяет совместимость версии роли
+    (происхождение, состояние, вид) и порядок сроков; нулевая ширина
+    разрешена только LEVEL/DR_EDGE либо FLIP с таким происхождением."""
+    z = _zone_kwargs()
+    rz.ZoneObject(**z)                                # v1 OB/OB ACTIVE
+    # role_version < 1.
+    with pytest.raises(ValueError) as ei:
+        rz.ZoneObject(**{**z, "role_version": 0})
+    assert ei.value.args[0] == "RZ_ZONE_ROLE_INCOMPATIBLE"
+    # v1: вид роли обязан совпадать с происхождением.
+    with pytest.raises(ValueError) as ei:
+        rz.ZoneObject(**{**z, "zone_kind": rz.ZoneKind.LEVEL})
+    assert ei.value.args[0] == "RZ_ZONE_ROLE_INCOMPATIBLE"
+    # v1: перевёрнутые состояния запрещены (общие WAIT_EXIT/EXPIRED можно).
+    for st in (rz.ZoneState.FLIP_ACTIVE, rz.ZoneState.RETESTED,
+               rz.ZoneState.INVALID):
+        with pytest.raises(ValueError) as ei:
+            rz.ZoneObject(**{**z, "state": st})
+        assert ei.value.args[0] == "RZ_ZONE_ROLE_INCOMPATIBLE", st
+    rz.ZoneObject(**{**z, "state": rz.ZoneState.WAIT_EXIT})
+    rz.ZoneObject(**{**z, "state": rz.ZoneState.EXPIRED})
+    # v2: перевёрнутые состояния обязаны нести обратный вид по таблице.
+    v2 = {**z, "role_version": 2, "state": rz.ZoneState.FLIP_ACTIVE,
+          "zone_kind": rz.ZoneKind.BREAKER, "side": rz.Side.SHORT}
+    rz.ZoneObject(**v2)
+    with pytest.raises(ValueError) as ei:
+        rz.ZoneObject(**{**v2, "zone_kind": rz.ZoneKind.IFVG})
+    assert ei.value.args[0] == "RZ_ZONE_ROLE_INCOMPATIBLE"
+    for st in (rz.ZoneState.RETESTED, rz.ZoneState.INVALID):
+        rz.ZoneObject(**{**v2, "state": st})
+    rz.ZoneObject(**{**z, "role_version": 2,
+                     "origin_kind": rz.ZoneKind.FVG,
+                     "zone_kind": rz.ZoneKind.IFVG,
+                     "state": rz.ZoneState.FLIP_ACTIVE})
+    with pytest.raises(ValueError) as ei:
+        rz.ZoneObject(**{**z, "role_version": 2,
+                         "origin_kind": rz.ZoneKind.FVG,
+                         "zone_kind": rz.ZoneKind.BREAKER,
+                         "state": rz.ZoneState.FLIP_ACTIVE})
+    assert ei.value.args[0] == "RZ_ZONE_ROLE_INCOMPATIBLE"
+    # Нулевая ширина: LEVEL/EDGE или FLIP(ZERO-origin LEVEL/EDGE) только.
+    rz.ZoneObject(**{**z, "origin_kind": rz.ZoneKind.LEVEL,
+                     "zone_kind": rz.ZoneKind.LEVEL,
+                     "lo": D("105"), "hi": D("105")})
+    rz.ZoneObject(**{**z, "role_version": 2,
+                     "origin_kind": rz.ZoneKind.LEVEL,
+                     "zone_kind": rz.ZoneKind.FLIP,
+                     "state": rz.ZoneState.FLIP_ACTIVE,
+                     "lo": D("105"), "hi": D("105")})
+    with pytest.raises(ValueError) as ei:
+        rz.ZoneObject(**{**z, "role_version": 2,
+                         "origin_kind": rz.ZoneKind.OB,
+                         "zone_kind": rz.ZoneKind.FLIP,
+                         "state": rz.ZoneState.FLIP_ACTIVE,
+                         "lo": D("105"), "hi": D("105")})
+    assert ei.value.args[0] == "RZ_BAD_ZONE_GEOMETRY"
+    # Сроки: first_active_idx <= expires_idx; старт теста/девиации/пробоя
+    # не раньше first_active_idx.
+    with pytest.raises(ValueError) as ei:
+        rz.ZoneObject(**{**z, "first_active_idx": 200, "expires_idx": 121})
+    assert ei.value.args[0] == "RZ_ZONE_TIME_ORDER"
+    with pytest.raises(ValueError) as ei:
+        rz.ZoneObject(**{**z, "test_start": 0})
+    assert ei.value.args[0] == "RZ_ZONE_TIME_ORDER"
+    with pytest.raises(ValueError) as ei:
+        rz.ZoneObject(**{**z, "deviation_start": 0})
+    assert ei.value.args[0] == "RZ_ZONE_TIME_ORDER"
+    with pytest.raises(ValueError) as ei:
+        rz.ZoneObject(**{**z, "break_idx": 0})
+    assert ei.value.args[0] == "RZ_ZONE_TIME_ORDER"
+    # Граница включительно допустима.
+    rz.ZoneObject(**{**z, "test_start": 1, "deviation_start": 1,
+                     "break_idx": 1})

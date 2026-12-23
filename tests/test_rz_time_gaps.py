@@ -695,3 +695,72 @@ def test_slot15_validation():
     s2 = rz.Slot15(open_ts=rz.utc(2026, 1, 5, 0), o=D("100"),
                    h=D("101"), l=D("99"), c=D("100"), v=None)
     assert s2.v is None
+
+
+def test_on_slot_rejects_jump_without_mutation():
+    """A02: после старта шаг строго 15 минут либо точная идемпотентная
+    доставка. Скачок 00:15 -> 00:45 (через 00:30) отвергается до
+    изменения состояния; явный пропуск slot=None доставляет шаг."""
+    st = rz.TimeGapsState(cfg=CFG)
+    start = rz.utc(2026, 1, 5, 0, 0)
+    T1 = start + timedelta(minutes=15)
+    T3 = start + timedelta(minutes=45)
+    r1 = st.on_slot(T1, slot(start))
+    before = (st.run, st.obs_start, dict(st.present_slots),
+              dict(st.missing_slots))
+    # Прыжок со слотом.
+    with pytest.raises(ValueError) as ei:
+        st.on_slot(T3, slot(start + timedelta(minutes=30)))
+    assert ei.value.args[0] == "RZ_SLOT_JUMP"
+    assert (st.run, st.obs_start, dict(st.present_slots),
+            dict(st.missing_slots)) == before
+    assert st._last_T == T1
+    # Прыжок без явного пропуска (slot=None) тоже отвергается до мутации.
+    with pytest.raises(ValueError) as ei:
+        st.on_slot(T3, None)
+    assert ei.value.args[0] == "RZ_SLOT_JUMP"
+    assert (st.run, st.obs_start, dict(st.present_slots),
+            dict(st.missing_slots)) == before
+    assert st._last_T == T1
+    # Явный пропуск 00:30 доставляет шаг 00:15 -> 00:30.
+    run2, _, _ = st.on_slot(start + timedelta(minutes=30), None)
+    assert run2 == 1
+    assert st._last_T == start + timedelta(minutes=30)
+    # Следующий слот 00:30 закрывается ровно в 00:45.
+    run3, _, _ = st.on_slot(T3, slot(start + timedelta(minutes=30)))
+    assert run3 == 0 and st.run == 0
+    # Изменённый дубль того же T — конфликт, состояние прежнее.
+    with pytest.raises(ValueError) as ei:
+        st.on_slot(T3, slot(start + timedelta(minutes=30), c="101"))
+    assert ei.value.args[0] == "RZ_SLOT_CONFLICT"
+    # Повтор None на T слота — тоже конфликт изменённого дубля.
+    st2 = rz.TimeGapsState(cfg=CFG)
+    st2.on_slot(T1, slot(start))
+    with pytest.raises(ValueError) as ei:
+        st2.on_slot(T1, None)
+    assert ei.value.args[0] == "RZ_SLOT_CONFLICT"
+    assert st2.run == 0
+    # Точный повтор (слот и пропуск) идемпотентен и не двигает состояние.
+    assert st2.on_slot(T1, slot(start)) == (0, (), ())
+    st3 = rz.TimeGapsState(cfg=CFG)
+    st3.on_slot(T1, None)
+    run_before = st3.run
+    assert st3.on_slot(T1, None) == (run_before, (), ())
+    assert st3.run == run_before
+
+
+def test_on_slot_first_delivery_no_step_constraint_and_skip_chain():
+    """A02: ограничение шага действует только после старта; явная цепочка
+    пропусков slot=None принимается с шагом 15 минут подряд."""
+    st = rz.TimeGapsState(cfg=CFG)
+    start = rz.utc(2026, 1, 6, 0, 0)
+    # Старт произвольной корректной границей 04:00 (без ограничения 00:00).
+    st.on_slot(start + timedelta(hours=4), None)
+    assert st.run == 1
+    assert st.obs_start == start + timedelta(hours=3, minutes=45)
+    run, _, _ = st.on_slot(start + timedelta(hours=4, minutes=15), None)
+    assert run == 2
+    with pytest.raises(ValueError) as ei:
+        st.on_slot(start + timedelta(hours=4, minutes=45), None)
+    assert ei.value.args[0] == "RZ_SLOT_JUMP"
+    assert st.run == 2

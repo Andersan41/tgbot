@@ -291,9 +291,18 @@ def test_update_role_contact_and_deviation():
 
 def _zbar(idx, o, h, l, c):
     return rz.Bar(symbol="BTC/USDT", tf=rz.TF.H1, idx=idx,
-                  open_ts=BASE + timedelta(hours=idx),
+                  open_ts=EPOCH + timedelta(hours=idx),
                   o=D(str(o)), h=D(str(h)), l=D(str(l)), c=D(str(c)),
                   v=D("10"), present_15m=4)
+
+
+def _fvg_lohi(res):
+    """A08: детекторы возвращают (lo, hi, side, origin) — здесь границы."""
+    return None if res is None else (res[0], res[1])
+
+
+def _ob_lohi(res):
+    return None if res is None else (res[0], res[1])
 
 
 def test_fvg_signed_gap_both_sides_overlap_and_thresholds():
@@ -305,12 +314,14 @@ def test_fvg_signed_gap_both_sides_overlap_and_thresholds():
     up = [_zbar(0, "104.5", "105", "104", "104.8"),
           _zbar(1, "104.8", "106.2", "104.6", "106"),
           _zbar(2, "106.1", "106.5", "106.05", "106.3")]
-    assert rz.detect_fvg(up, 1, CFG, atr=ATR) == (D("105"), D("106.05"))
+    assert _fvg_lohi(rz.detect_fvg(up, 1, CFG, atr=ATR)) == \
+        (D("105"), D("106.05"))
     # Медвежий зазор: H[k]<L[k-2].
     dn = [_zbar(0, "105.5", "106", "105", "105.2"),
           _zbar(1, "105.2", "105.4", "103.8", "104"),
           _zbar(2, "104", "104.1", "103.9", "104")]
-    assert rz.detect_fvg(dn, 1, CFG, atr=ATR) == (D("104.1"), D("105"))
+    assert _fvg_lohi(rz.detect_fvg(dn, 1, CFG, atr=ATR)) == \
+        (D("104.1"), D("105"))
     # Перекрытие (старая сортировка давала ложный FVG) -> None.
     overlap = [_zbar(0, "104.5", "105", "104", "104.8"),
                _zbar(1, "104.8", "105.2", "103", "103.5"),
@@ -324,7 +335,8 @@ def test_fvg_signed_gap_both_sides_overlap_and_thresholds():
     # Нулевые пороги ATR/pct пропускают настоящий зазор шириной > тика.
     cfg0 = rz.RangeZoneConfig(tick_size=TICK, fvg_min_atr=D("0"),
                               fvg_min_pct=D("0"))
-    assert rz.detect_fvg(up, 1, cfg0, atr=ATR) == (D("105"), D("106.05"))
+    assert _fvg_lohi(rz.detect_fvg(up, 1, cfg0, atr=ATR)) == \
+        (D("105"), D("106.05"))
     # Ширина: ATR-порог не меньше 0.20 при ATR=1.
     cfg_a = rz.RangeZoneConfig(tick_size=TICK, fvg_min_atr=D("0.20"))
     narrow = [_zbar(0, "104.5", "105", "104", "104.8"),
@@ -334,7 +346,7 @@ def test_fvg_signed_gap_both_sides_overlap_and_thresholds():
     wide_eq = [_zbar(0, "104.5", "105", "104", "104.8"),
                _zbar(1, "104.8", "105.4", "104.6", "105.2"),
                _zbar(2, "105.2", "105.6", "105.2", "105.5")]  # зазор 0.20
-    assert rz.detect_fvg(wide_eq, 1, cfg_a, atr=ATR) == \
+    assert _fvg_lohi(rz.detect_fvg(wide_eq, 1, cfg_a, atr=ATR)) == \
         (D("105"), D("105.2"))
     # Без ATR при включённом ATR-пороге проверить нельзя -> None.
     assert rz.detect_fvg(up, 1, CFG) is None
@@ -342,7 +354,7 @@ def test_fvg_signed_gap_both_sides_overlap_and_thresholds():
     cfg_p = rz.RangeZoneConfig(tick_size=TICK, fvg_min_atr=D("0"),
                                fvg_min_pct=D("0.001"))   # 0.1% от 104.8
     # 0.1048 <= 0.20 — широкий зазор проходит; узкий 0.05 — нет.
-    assert rz.detect_fvg(wide_eq, 1, cfg_p, atr=ATR) == \
+    assert _fvg_lohi(rz.detect_fvg(wide_eq, 1, cfg_p, atr=ATR)) == \
         (D("105"), D("105.2"))
     tiny = [_zbar(0, "104.5", "105", "104", "104.8"),
             _zbar(1, "104.95", "105.05", "104.9", "105.0"),
@@ -352,22 +364,26 @@ def test_fvg_signed_gap_both_sides_overlap_and_thresholds():
     cfg_i = rz.RangeZoneConfig(tick_size=TICK, fvg_min_atr=D("0"),
                                fvg_min_pct=D("0"),
                                impulse_atr=D("0.5"))
-    assert rz.detect_fvg(up, 1, cfg_i, atr=ATR) == (D("105"), D("106.05"))
+    assert _fvg_lohi(rz.detect_fvg(up, 1, cfg_i, atr=ATR,
+                                   atr_impulse=ATR)) == \
+        (D("105"), D("106.05"))
     no_imp = [_zbar(0, "104.5", "105", "104", "104.8"),
               _zbar(1, "105.0", "105.2", "104.6", "105.1"),   # тело 0.1
               _zbar(2, "105.1", "105.6", "105.07", "105.5")]
-    assert rz.detect_fvg(no_imp, 1, cfg_i, atr=ATR) is None
+    assert rz.detect_fvg(no_imp, 1, cfg_i, atr=ATR,
+                         atr_impulse=ATR) is None
     wrong_sign = [_zbar(0, "104.5", "105", "104", "104.8"),
                   _zbar(1, "106.1", "106.3", "104.6", "105.2"),  # медвежья
                   _zbar(2, "105.2", "105.6", "105.07", "105.5")]
-    assert rz.detect_fvg(wrong_sign, 1, cfg_i, atr=ATR) is None
+    assert rz.detect_fvg(wrong_sign, 1, cfg_i, atr=ATR,
+                         atr_impulse=ATR) is None
     # Режим тела: зазор по BL/BH даже при перекрытии теней.
     cfg_b = rz.RangeZoneConfig(tick_size=TICK, fvg_basis="body",
                                fvg_min_atr=D("0"), fvg_min_pct=D("0"))
     body_up = [_zbar(0, "104.5", "106.5", "104", "105.8"),
                _zbar(1, "105.8", "107", "104.6", "106.8"),
                _zbar(2, "106.9", "107.0", "106.7", "106.95")]
-    assert rz.detect_fvg(body_up, 1, cfg_b, atr=ATR) == \
+    assert _fvg_lohi(rz.detect_fvg(body_up, 1, cfg_b, atr=ATR)) == \
         (D("105.8"), D("106.9"))
     # Разрыв непрерывности тройки -> None.
     gap = [up[0], up[1], _zbar(3, "106.1", "106.5", "106.05", "106.3")]
@@ -382,10 +398,10 @@ def test_ob_block_series_exit_fvg_and_lookback():
     # Бычий OB: медвежья свеча j=0 [104.8,106.2], выход m=1 закрылся 107.
     bars = [_zbar(0, "106", "106.2", "104.8", "105"),
             _zbar(1, "105.5", "107.2", "105.2", "107")]
-    assert rz.detect_ob(bars, 1, CFG) == (D("104.8"), D("106.2"))
+    assert _ob_lohi(rz.detect_ob(bars, 1, CFG)) == (D("104.8"), D("106.2"))
     # Режим тела: [BL,BH] медвежьей свечи.
     cfg_body = rz.RangeZoneConfig(tick_size=TICK, ob_shape="body")
-    assert rz.detect_ob(bars, 1, cfg_body) == (D("105"), D("106"))
+    assert _ob_lohi(rz.detect_ob(bars, 1, cfg_body)) == (D("105"), D("106"))
     # Равенство закрытия краю блока не подтверждает выход.
     eq = [_zbar(0, "106", "106.2", "104.8", "105"),
           _zbar(1, "105.5", "106.2", "105.2", "106.2")]
@@ -393,7 +409,7 @@ def test_ob_block_series_exit_fvg_and_lookback():
     # Выход вниз (медвежий OB): последняя бычья свеча j=0, m закрылся ниже.
     dn = [_zbar(0, "105", "105.4", "104.9", "105.2"),
           _zbar(1, "105.2", "105.4", "103", "103.5")]
-    assert rz.detect_ob(dn, 1, CFG) == (D("104.9"), D("105.4"))
+    assert _ob_lohi(rz.detect_ob(dn, 1, CFG)) == (D("104.9"), D("105.4"))
     # m — первая свеча выхода: промежуточная свеча уже закрылась за блоком.
     late = [_zbar(0, "106", "106.2", "104.8", "105"),
             _zbar(1, "106.2", "106.8", "106", "106.7"),    # уже выше hi
@@ -418,7 +434,8 @@ def test_ob_block_series_exit_fvg_and_lookback():
     two = [_zbar(0, "106.2", "106.4", "105.8", "106"),      # медвежья
            _zbar(1, "106", "106.2", "104.8", "105"),        # медвежья
            _zbar(2, "105.5", "107.2", "105.2", "107")]
-    assert rz.detect_ob(two, 2, cfg_ser) == (D("104.8"), D("106.4"))
+    assert _ob_lohi(rz.detect_ob(two, 2, cfg_ser)) == \
+        (D("104.8"), D("106.4"))
     # Импульс выхода по ATR.
     cfg_i = rz.RangeZoneConfig(tick_size=TICK, impulse_atr=D("1"))
     weak = [_zbar(0, "106", "106.2", "104.8", "105"),
@@ -430,7 +447,8 @@ def test_ob_block_series_exit_fvg_and_lookback():
                _zbar(1, "105.5", "106.8", "105.2", "106.7")]
     assert rz.detect_ob(no_next, 1, cfg_f) is None     # бара m+1 ещё нет
     with_next = no_next + [_zbar(2, "106.9", "107.2", "106.8", "107")]
-    assert rz.detect_ob(with_next, 1, cfg_f) == (D("104.8"), D("106.2"))
+    assert _ob_lohi(rz.detect_ob(with_next, 1, cfg_f, atr=ATR)) == \
+        (D("104.8"), D("106.2"))
 
 
 def test_internal_sweep_return_and_dr_tolerance():
@@ -490,7 +508,7 @@ def _zone(**over):
 def bar(idx, o="105", h="106", l="104", c="105", tf=None):
     tf = tf or rz.TF.H1
     return rz.Bar(symbol="BTC/USDT", tf=tf, idx=idx,
-                  open_ts=EPOCH + timedelta(hours=idx),
+                  open_ts=EPOCH + rz.TF_DURATION[tf] * idx,
                   o=D(str(o)), h=D(str(h)), l=D(str(l)), c=D(str(c)),
                   v=D("10"),
                   present_15m=4 if tf is rz.TF.H1 else 16)
@@ -660,7 +678,9 @@ def test_zone_break_series_confirms_and_activates_flip():
     eng2 = engine()
     step = eng2.on_break(bar(10, c="105"), confirmed=True)
     assert step.zone.state is not rz.ZoneState.BROKEN
-    # Активация обратной роли ровно на break_idx+1.
+    # Активация обратной роли ровно на break_idx+1; этот же бар
+    # пересекает зону (H=104.5>=lo=104) и учитывается один раз (A09):
+    # без отбоя (C=104 не < lo) -> первый контакт FLIP_CONTACT.
     step = eng.on_contact(bar(26, o="103.8", h="104.5", l="103.5",
                               c="104"))
     nz = step.zone
@@ -668,11 +688,13 @@ def test_zone_break_series_confirms_and_activates_flip():
     assert nz.side is rz.Side.SHORT                # обратная роль
     assert nz.zone_kind is rz.ZoneKind.BREAKER     # OB -> BREAKER
     assert nz.role_version == 2
-    assert nz.test_no == 0 and nz.extreme is None
+    assert nz.test_no == 1 and nz.test_start == 26
+    assert nz.extreme == D("104.5")
     assert nz.first_active_idx == 26
     assert nz.expires_idx == 26 + CFG.zone_ttl - 1
     assert nz.break_run == 0
-    assert step.event.reason_code == "FLIP_ACTIVE"
+    assert step.event.reason_code == "FLIP_CONTACT"
+    assert step.event.before is rz.ZoneState.BROKEN
     assert step.event.observed_at_utc == _closed(26)
     # Разрыв: пропущенный break_idx+1 не даёт переворота -> EXPIRED.
     eng3 = engine()
@@ -697,10 +719,14 @@ def _flipped(cfg=None):
     for i in (20, 21, 22):
         _break_close(eng, i)
     assert eng.zone.state is rz.ZoneState.BROKEN
-    step = eng.on_contact(bar(23, o="103.8", h="104.2", l="103.5",
-                              c="103.9"))
+    # break+1=23 целиком ниже зоны (H=103.9<lo=104): чистая активация
+    # обратной роли без касания/test_no=0; касание break+1 проверяется
+    # отдельно в test_ce3_flip_at_break_plus_one_processes_contact_and_bounce.
+    step = eng.on_contact(bar(23, o="103.2", h="103.9", l="103.0",
+                              c="103.5"))
     assert step.zone.state is rz.ZoneState.FLIP_ACTIVE
     assert step.zone.side is rz.Side.SHORT
+    assert step.zone.test_no == 0
     return eng
 
 
@@ -758,7 +784,10 @@ def test_zone_flip_signal_expiry_and_rearm():
     ev = step.event
     assert ev.interaction_type is rz.Interaction.RETEST
     assert ev.reason_code == "FLIP_RETESTED"
-    assert eng.zone.break_idx < ev.first_contact_idx <= ev.observed_idx
+    # Индекс пробоя относится к событию BREAK_CONFIRMED (бар 22);
+    # после активации перевёрнутой роли break_idx сброшен по контракту.
+    assert ev.first_contact_idx == 24
+    assert ev.first_contact_idx <= ev.observed_idx == 25
     # Единственный сигнал: следующий бар внутри — без изменений.
     step = eng.on_contact(bar(26, o="103.9", h="104.5", l="103.7",
                               c="104.2"))
@@ -824,3 +853,262 @@ def test_zone_event_ids_and_causality():
     eng3 = engine()
     e3 = eng3.on_contact(bar(11), extreme=D("105.50")).event
     assert e3.event_id != e1.event_id
+
+
+# ===================== A08–A09-PATCH: обязательные регрессии =================
+
+def test_a08_fvg_uses_c_k_minus_1_and_two_atr_moments():
+    """A08: порог доли — от C[k-1] (средней свечи), а не C[k-2]; ширина
+    от ATR[k-1], импульс средней свечи от ATR[k-2] (разные моменты)."""
+    # Бычий зазор [100,100.105] шириной 0.105; C[k-2]=100, C[k-1]=109.9.
+    prev = _zbar(0, 98, 100, 97, 100)
+    cur = _zbar(1, 100, 110, 99, 109.9)
+    nxt = _zbar(2, 110, 111, "100.105", 110.5)
+    triple = [prev, cur, nxt]
+    # 0.1% от C[k-2]=100 -> 0.100 <= 0.105 (старое ошибочное прохождение);
+    # 0.1% от C[k-1]=109.9 -> 0.1099 > 0.105 -> зазор слишком узок.
+    cfg_pct = rz.RangeZoneConfig(tick_size=TICK, fvg_min_atr=D("0"),
+                                 fvg_min_pct=D("0.001"))
+    assert rz.detect_fvg(triple, 1, cfg_pct, atr=ATR) is None
+    # Положительный контроль: 0.05% от 109.9 = 0.05495 <= 0.105 проходит.
+    cfg_ok = rz.RangeZoneConfig(tick_size=TICK, fvg_min_atr=D("0"),
+                                fvg_min_pct=D("0.0005"))
+    got = rz.detect_fvg(triple, 1, cfg_ok, atr=ATR)
+    assert got is not None
+    # Ширина ATR[k-1]=1.5 (0.2*1.5=0.3 <= 1.0), импульс ATR[k-2]=3.0
+    # (1.0*3.0=3.0 > тела 9.9? => тело 9.9 больше) — подбираем тело 2.0.
+    prev2 = _zbar(0, 98, 100, 97, 99)
+    cur2 = _zbar(1, 108, 110.5, 99, 110)     # тело 2.0, бычья
+    nxt2 = _zbar(2, 110, 111, 101, 110.5)
+    cfg_imp = rz.RangeZoneConfig(tick_size=TICK, fvg_min_atr=D("0.2"),
+                                 fvg_min_pct=D("0"), impulse_atr=D("1"))
+    assert rz.detect_fvg([prev2, cur2, nxt2], 1, cfg_imp,
+                         atr=D("1.5"), atr_impulse=D("3")) is None
+    ok = rz.detect_fvg([prev2, cur2, nxt2], 1, cfg_imp,
+                       atr=D("1.5"), atr_impulse=D("1.5"))
+    assert ok is not None
+
+
+def test_a08_fvg_and_ob_return_side_and_origin_indices():
+    """A08: детекторы возвращают сторону и индексы происхождения
+    (FVG — тройка, OB — блок)."""
+    up = [_zbar(0, "104.5", "105", "104", "104.8"),
+          _zbar(1, "104.8", "106.2", "104.6", "106"),
+          _zbar(2, "106.1", "106.5", "106.05", "106.3")]
+    got = rz.detect_fvg(up, 1, CFG, atr=ATR)
+    assert got is not None
+    lo, hi, side, origin = got
+    assert (lo, hi) == (D("105"), D("106.05"))
+    assert side is rz.Side.LONG
+    assert origin == (0, 1, 2)
+    dn = [_zbar(0, "105.5", "106", "105", "105.2"),
+          _zbar(1, "105.2", "105.4", "103.8", "104"),
+          _zbar(2, "104", "104.1", "103.9", "104")]
+    lo, hi, side, origin = rz.detect_fvg(dn, 1, CFG, atr=ATR)
+    assert (lo, hi) == (D("104.1"), D("105"))
+    assert side is rz.Side.SHORT and origin == (0, 1, 2)
+    ob_bars = [_zbar(0, "106", "106.2", "104.8", "105"),
+               _zbar(1, "105.5", "107.2", "105.2", "107")]
+    lo, hi, side, origin = rz.detect_ob(ob_bars, 1, CFG)
+    assert (lo, hi) == (D("104.8"), D("106.2"))
+    assert side is rz.Side.LONG and origin == (0,)
+    ob_dn = [_zbar(0, "105", "105.4", "104.9", "105.2"),
+             _zbar(1, "105.2", "105.4", "103", "103.5")]
+    lo, hi, side, origin = rz.detect_ob(ob_dn, 1, CFG)
+    assert (lo, hi) == (D("104.9"), D("105.4"))
+    assert side is rz.Side.SHORT and origin == (0,)
+    # Серия: первый бар блока (наименьший индекс) в индексах происхождения.
+    cfg_ser = rz.RangeZoneConfig(tick_size=TICK, ob_shape="series_wick")
+    two = [_zbar(0, "106.2", "106.4", "105.8", "106"),
+           _zbar(1, "106", "106.2", "104.8", "105"),
+           _zbar(2, "105.5", "107.2", "105.2", "107")]
+    lo, hi, side, origin = rz.detect_ob(two, 2, cfg_ser)
+    assert origin == (0, 1) and side is rz.Side.LONG
+
+
+def test_a08_ob_counter_bos_barrier_and_nonzero_atr_fvg_gate():
+    """A08: поиск OB слева останавливается на встречном BOS; при
+    обязательном FVG и ненулевом ATR-пороге без положительного ATR
+    подтверждение невозможно (None), а не молча пропускается."""
+    cfg = rz.RangeZoneConfig(tick_size=TICK, fractal_lr=(1, 1))
+    bars = [
+        _zbar(0, "102", "102.5", "101", "101.8"),      # левый сосед pivot
+        _zbar(1, "101.8", "102", "100", "101.2"),      # pivot low 100
+        _zbar(2, "101.2", "102", "101", "101.6"),      # правый бар pivot
+        _zbar(3, "102", "102.2", "100.5", "100.9"),    # встречная (медвежья)
+        _zbar(4, "99.2", "101.2", "99.0", "99.6"),     # бычья, но close<100 ->
+                                                       # встречный медвежий BOS
+        _zbar(5, "99.5", "104", "99.4", "103.5"),      # выход m за блок hi=102.2
+    ]
+    assert rz.detect_ob(bars, 5, cfg, atr=ATR) is None
+    # Положительный контроль: без встречного BOS (close 101.5 > 100) блок
+    # находится и подтверждается на m.
+    no_bos = list(bars)
+    no_bos[4] = _zbar(4, "100.2", "102", "100.1", "101.5")
+    got = rz.detect_ob(no_bos, 5, cfg, atr=ATR)
+    assert got is not None
+    lo, hi, side, origin = got
+    assert (lo, hi) == (D("100.5"), D("102.2"))
+    assert origin == (3,)
+    # Обязательный FVG: ненулевой порог ATR без положительного ATR -> None.
+    cfg_f = rz.RangeZoneConfig(tick_size=TICK, ob_require_fvg=True,
+                               fvg_min_atr=D("0.20"))
+    bars_f = [_zbar(0, "106", "106.2", "104.8", "105"),
+              _zbar(1, "105.5", "106.8", "105.2", "106.7"),
+              _zbar(2, "106.9", "107.2", "106.8", "107")]
+    assert rz.detect_ob(bars_f, 1, cfg_f, atr=None) is None
+    assert rz.detect_ob(bars_f, 1, cfg_f, atr=D("0")) is None
+    assert rz.detect_ob(bars_f, 1, cfg_f, atr=D("1")) is not None
+
+
+def test_ce3_full_gap_behind_zone_is_not_contact():
+    """§4.1.3: LONG [104,106], прошлое C=108, следующий бар (103,103,101,102)
+    целиком ниже зоны — не контакт: тестов 0, активен только счёт пробоя."""
+    eng = engine()
+    assert eng.zone.test_no == 0
+    eng.on_contact(bar(9, o="107", h="108.5", l="106.5", c="108"),
+                   extreme=D("107"))
+    assert eng.zone.test_no == 0
+    step = eng.on_contact(bar(10, o="103", h="103", l="101", c="102"),
+                          extreme=D("101"))
+    assert step.zone.test_no == 0
+    assert step.zone.state is rz.ZoneState.ACTIVE
+    assert step.event is None
+    assert step.zone.break_run == 1       # только допустимое пробойное закрытие
+    # Положительный контроль: бар с пересечением зоны даёт контакт.
+    eng2 = engine()
+    eng2.on_contact(bar(9, o="107", h="108.5", l="106.5", c="108"),
+                    extreme=D("107"))
+    step2 = eng2.on_contact(bar(10, o="105", h="105.5", l="104.5", c="105"),
+                            extreme=D("104.5"))
+    assert step2.zone.test_no == 1
+
+
+def test_ce3_flip_at_break_plus_one_processes_contact_and_bounce():
+    """§4.1.3: после пробоя 22 на 23=(103.8,104.2,103.5,103.9) новая
+    SHORT v2 учитывает пересечение и отбой на том же break+1 ровно один раз."""
+    eng = engine()
+    for i in (20, 21, 22):
+        _break_close(eng, i)
+    assert eng.zone.state is rz.ZoneState.BROKEN
+    assert eng.zone.break_idx == 22
+    step = eng.on_contact(bar(23, o="103.8", h="104.2", l="103.5", c="103.9"))
+    z = step.zone
+    assert z.state is rz.ZoneState.RETESTED
+    assert z.zone_kind is rz.ZoneKind.BREAKER
+    assert z.side is rz.Side.SHORT
+    assert z.role_version == 2
+    assert z.first_active_idx == 23
+    assert z.test_no == 1 and z.test_start == 23
+    assert z.extreme == D("104.2")
+    ev = step.event
+    assert ev.before is rz.ZoneState.BROKEN
+    assert ev.after is rz.ZoneState.RETESTED
+    assert ev.reason_code == "FLIP_RETESTED"
+    assert ev.interaction_type is rz.Interaction.RETEST
+    assert ev.observed_idx == 23 and ev.first_contact_idx == 23
+
+
+def test_a09_no_test_before_first_active_and_break_on_last_allowed():
+    """A09: до first_active_idx тест невозможен; пробой в последний
+    разрешённый бар подтверждается, переворот на break+1 — до старого TTL."""
+    z = _zone(first_active_idx=10, expires_idx=1000)
+    eng = engine(z)
+    step = eng.on_contact(bar(9, o="106.5", h="107", l="106", c="107"),
+                          extreme=D("106"))
+    assert not step.changed and step.zone.test_no == 0
+    assert step.zone.state is rz.ZoneState.ACTIVE
+    step = eng.on_contact(bar(10, o="106", h="106", l="104.5", c="105.5"),
+                          extreme=D("104.5"))
+    assert step.changed and step.zone.test_no == 1
+    # Последний разрешённый бар роли: first_active(0)+120-1 = 119.
+    eng2 = engine()
+    for i in (117, 118):
+        _break_close(eng2, i)
+    assert eng2.zone.state is not rz.ZoneState.BROKEN
+    step = _break_close(eng2, 119)
+    assert step.zone.state is rz.ZoneState.BROKEN
+    assert step.zone.break_idx == 119
+    # break+1 = 120 за старым TTL, но переворот активируется до истечения.
+    step = eng2.on_contact(bar(120, o="103.2", h="103.9", l="103.0", c="103.5"))
+    z2 = step.zone
+    assert z2.state is rz.ZoneState.FLIP_ACTIVE
+    assert z2.zone_kind is rz.ZoneKind.BREAKER
+    assert z2.side is rz.Side.SHORT
+    assert z2.role_version == 2
+    assert z2.first_active_idx == 120
+    assert z2.expires_idx == 120 + CFG.zone_ttl - 1
+
+
+def test_a09_flip_wait_exit_far_cancel_and_rearm_resets_atr():
+    """A09: в WAIT_EXIT перевёрнутой роли дальняя отмена (y>w+delta) ведёт
+    в FLIP_INVALIDATED до повторного взвода; повторный взвод сбрасывает
+    замороженный ATR эпизода."""
+    # WAIT_EXIT: q=0.5, delta=0, SHORT-перевёртыш [104,106]; y=1.40>cap=1.0.
+    eng = _flipped(CFG_HALF)
+    step = eng.on_contact(bar(24, o="103.9", h="105.40", l="103.8",
+                              c="105.40"), extreme=D("105.40"))
+    assert step.zone.state is rz.ZoneState.WAIT_EXIT
+    assert step.zone.frozen_atr == ATR
+    # Дальняя отмена: y = H - lo = 106.5 - 104 = 2.5 > w+delta = 2.
+    step = eng.on_contact(bar(25, o="104", h="106.50", l="103.9",
+                              c="104.50"), extreme=D("106.50"))
+    assert step.zone.state is rz.ZoneState.INVALID
+    assert step.event.reason_code == "FLIP_INVALIDATED"
+    # Повторный взвод источника сбрасывает frozen_atr (новый эпизод).
+    eng2 = engine()
+    step = eng2.on_contact(bar(10, h="106.6", c="106.5"), extreme=D("105.50"))
+    assert step.zone.state is rz.ZoneState.WAIT_EXIT
+    assert step.zone.frozen_atr == ATR
+    step = eng2.on_contact(bar(12, o="107", h="108", l="106.5", c="107.5"),
+                           extreme=D("106.5"))
+    assert step.changed and step.zone.state is rz.ZoneState.ACTIVE
+    assert step.zone.rearmed is True
+    assert step.zone.frozen_atr is None
+
+
+def _flipped_long(cfg=None):
+    """SHORT [104,106] ломается вверх -> перевёрнутая LONG-роль."""
+    eng = engine(zone=_zone(side=rz.Side.SHORT), cfg=cfg)
+    for i in (20, 21, 22):
+        eng.on_contact(bar(i, o="106.1", h="106.6", l="105.9", c="106.3"))
+    assert eng.zone.state is rz.ZoneState.BROKEN
+    step = eng.on_contact(bar(23, o="106.4", h="107.2", l="106.2", c="107.0"))
+    assert step.zone.state is rz.ZoneState.FLIP_ACTIVE
+    assert step.zone.side is rz.Side.LONG
+    return eng
+
+
+def test_a09_flip_bounce_above_zone_after_contact_not_lost():
+    """A09: полный отбой (закрытие выше зоны, бар целиком выше) после
+    контакта не теряется из-за y<0: экстремум эпизода накапливается."""
+    eng = _flipped_long(CFG)
+    step = eng.on_contact(bar(24, o="105.8", h="106.2", l="105.2",
+                              c="105.5"), extreme=D("105.2"))
+    assert step.zone.state is rz.ZoneState.FLIP_ACTIVE
+    assert step.zone.test_no == 1 and step.zone.test_start == 24
+    assert step.zone.extreme == D("105.2")
+    # Бар 25 целиком выше зоны (L=106.5 > hi=106): y по бару < 0, но
+    # накопленный y=0.8, а закрытие 107.5 > hi -> отбой FLIP_RETESTED.
+    step = eng.on_contact(bar(25, o="106.8", h="108", l="106.5", c="107.5"))
+    assert step.zone.state is rz.ZoneState.RETESTED
+    assert step.event.reason_code == "FLIP_RETESTED"
+    assert step.event.interaction_type is rz.Interaction.RETEST
+    assert step.event.first_contact_idx == 24
+
+
+def test_a09_zero_width_level_flip_role_allowed():
+    """A09: нулевая ширина у FLIP-роли с происхождением LEVEL допустима
+    (f=null), переворот уровня не падает на проверке контракта."""
+    z = _zone(origin_kind=rz.ZoneKind.LEVEL, zone_kind=rz.ZoneKind.LEVEL,
+              lo=D("105"), hi=D("105"), frozen_atr=ATR)
+    eng = engine(z)
+    for i in (20, 21):
+        step = _break_close(eng, i)
+    step = _break_close(eng, 22)
+    assert step.zone.state is rz.ZoneState.BROKEN
+    step = eng.on_contact(bar(23, o="104", h="104.5", l="103.5", c="104"))
+    z2 = step.zone
+    assert z2.zone_kind is rz.ZoneKind.FLIP
+    assert z2.role_version == 2
+    assert z2.lo == D("105") and z2.hi == D("105")

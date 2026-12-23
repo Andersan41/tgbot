@@ -755,6 +755,10 @@ def validate_bar(b: "Bar") -> None:
     if type(b.idx) is not int or b.idx < 0:
         raise ValueError("RZ_BAD_INDEX")
     as_utc(b.open_ts)
+    # A01 (2.1 п.5): открытие бара обязано совпадать с абсолютным idx на
+    # сетке ТФ (эпоха 01.01.1970 UTC, W1 — понедельник 05.01.1970).
+    if as_utc(b.open_ts) != _slot_open(b.idx, tf):
+        raise ValueError("RZ_INDEX_TIME_MISMATCH")
     for name in ("o", "h", "l", "c"):
         v = getattr(b, name)
         if not isinstance(v, D) or not v.is_finite() or v <= 0:
@@ -850,8 +854,24 @@ def validate_snapshot(s: "RangeSnapshot") -> None:
             if s.eq is None or not isinstance(s.eq, D) or s.eq * 2 != (
                     s.dr_low + s.dr_high):
                 raise ValueError("RZ_BAD_EQ")
+            # A01: публикуемая ACTIVE обязана иметь непустой ID, доказанную
+            # опору и оба индекса краёв (новые коды — после старых проверок).
+            if not isinstance(s.range_id, str) or not s.range_id:
+                raise ValueError("RZ_RANGE_ID_REQUIRED")
+            has_anchor = s.anchor_ref_ts is not None or (
+                isinstance(s.left_low_id, str) and bool(s.left_low_id)
+                and isinstance(s.left_high_id, str) and bool(s.left_high_id))
+            if not has_anchor:
+                raise ValueError("RZ_ANCHOR_REQUIRED")
+            if s.low_idx is None or s.high_idx is None:
+                raise ValueError("RZ_EDGE_IDX_REQUIRED")
     if s.anchor_ref_ts is not None:
         as_utc(s.anchor_ref_ts)
+
+
+_ROLE_FLIP_KIND = {ZoneKind.FVG: ZoneKind.IFVG, ZoneKind.OB: ZoneKind.BREAKER}
+_ROLE_FLIP_STATES = (ZoneState.FLIP_ACTIVE, ZoneState.RETESTED,
+                     ZoneState.INVALID)
 
 
 def validate_zone(z: "ZoneObject") -> None:
@@ -871,7 +891,12 @@ def validate_zone(z: "ZoneObject") -> None:
         raise ValueError("RZ_DECIMAL_REQUIRED")
     if not (0 < z.lo <= z.hi):
         raise ValueError("RZ_BAD_ZONE_GEOMETRY")
-    if z.lo == z.hi and z.zone_kind not in (ZoneKind.LEVEL, ZoneKind.EDGE):
+    # A09/A01: нулевая ширина допустима только у LEVEL/DR_EDGE либо у
+    # FLIP-роли, происходящей от LEVEL/DR_EDGE (f=null, без деления).
+    if z.lo == z.hi and not (
+            z.zone_kind in (ZoneKind.LEVEL, ZoneKind.EDGE)
+            or (z.zone_kind is ZoneKind.FLIP
+                and z.origin_kind in (ZoneKind.LEVEL, ZoneKind.EDGE))):
         raise ValueError("RZ_BAD_ZONE_GEOMETRY")
     as_utc(z.anchor_ref_ts)
     if type(z.source_indices) is not tuple or any(
@@ -881,6 +906,29 @@ def validate_zone(z: "ZoneObject") -> None:
                  "role_version"):
         if type(getattr(z, name)) is not int:
             raise ValueError("RZ_BAD_TYPE")
+    for name in ("test_start", "deviation_start", "break_idx"):
+        v = getattr(z, name)
+        if v is not None and type(v) is not int:
+            raise ValueError("RZ_BAD_TYPE")
+    # A01: совместимость версии роли (происхождение, состояние, вид).
+    if z.role_version < 1:
+        raise ValueError("RZ_ZONE_ROLE_INCOMPATIBLE")
+    if z.role_version == 1:
+        if z.zone_kind is not z.origin_kind:
+            raise ValueError("RZ_ZONE_ROLE_INCOMPATIBLE")
+        if z.state in _ROLE_FLIP_STATES:
+            raise ValueError("RZ_ZONE_ROLE_INCOMPATIBLE")
+    elif z.state in _ROLE_FLIP_STATES:
+        expected = _ROLE_FLIP_KIND.get(z.origin_kind, ZoneKind.FLIP)
+        if z.zone_kind is not expected:
+            raise ValueError("RZ_ZONE_ROLE_INCOMPATIBLE")
+    # A01: сроки роли согласованы по индексам.
+    if z.first_active_idx > z.expires_idx:
+        raise ValueError("RZ_ZONE_TIME_ORDER")
+    for name in ("test_start", "deviation_start", "break_idx"):
+        v = getattr(z, name)
+        if v is not None and v < z.first_active_idx:
+            raise ValueError("RZ_ZONE_TIME_ORDER")
     if z.frozen_atr is not None and (
             not isinstance(z.frozen_atr, D) or z.frozen_atr <= 0):
         raise ValueError("RZ_BAD_ATR")

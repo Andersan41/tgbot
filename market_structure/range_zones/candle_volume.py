@@ -19,6 +19,13 @@ from .contracts import Bar, RangeZoneConfig, Side
 
 __all__ = ["tri_and", "tri_or", "CandleVolumeEvaluator"]
 
+# A10: ключи признаков, по которым разрешён перенос wait_one на k+1;
+# произвольный/отсутствующий ключ перенос не инициирует.
+_WAIT_KEYS = frozenset({
+    "polarity", "body_engulf", "body_cover", "wick_close", "range_cover",
+    "close_in_third", "volume_engulf_confirm", "climax",
+})
+
 
 def tri_and(a: Optional[bool], b: Optional[bool],
             c: Optional[bool]) -> Optional[bool]:
@@ -326,24 +333,50 @@ class CandleVolumeEvaluator:
                  vol_vs_sma: Optional[D] = None,
                  structure_ok: Optional[bool] = None,
                  deadline_ok: bool = True,
-                 is_ict: bool = False) -> Optional[bool]:
+                 is_ict: bool = False,
+                 cur_segment: Optional[str] = None,
+                 next_segment: Optional[str] = None) -> Optional[bool]:
         """Правило wait_one при всплеске (3.5/A10).
 
-        Известное значение возвращается как есть. Неизвестное (None)
-        может дождаться только k+1 того же ТФ и только для нового
-        сценария (исходный ICT не переносится): требуется C[k+1]>H[k]
-        для LONG либо C[k+1]<L[k] для SHORT, направленное тело не ниже
-        min_body_ratio, выбранное сравнение объёма на k+1 и живая
-        структура. Срок не продлевается; False — отказ, None — UNKNOWN."""
-        val = features.get(key) if isinstance(features, dict) else None
-        if val is not None:
+        Перенос на одно закрытие разрешён только при `spike_policy=wait_one`
+        и включённом объёме (volume_mode != off), только для нового
+        сценария (исходный ICT не переносится) и только при доказанном
+        `climax is True`. На k+1 того же инструмента, ТФ (и сегмента, если
+        задан) требуются: C[k+1]>H[k] для LONG либо C[k+1]<L[k] для SHORT,
+        направленное тело не ниже min_body_ratio, выбранное сравнение
+        объёма на k+1 и живая структура. Известное значение не
+        возвращается до проверки условий; провал k+1 снимает намерение
+        (False), неизвестность сохраняется (None). Срок не продлевается;
+        произвольный/отсутствующий ключ перенос не инициирует."""
+        if not isinstance(features, dict) or key not in features:
+            return None
+        val = features[key]
+        if val is not None and not isinstance(val, bool):
+            return None
+        if val is None and key not in _WAIT_KEYS:
+            return None
+        # Ожидание выключено: политика off/veto или объём off.
+        if self.cfg.spike_policy != "wait_one" \
+                or self.cfg.volume_mode == "off":
             return val
+        # Нужен доказанный всплеск (истинный climax, не неизвестный).
+        if features.get("climax") is not True:
+            return val
+        if val is False:
+            return False                      # провал других фильтров
         if is_ict:
-            return None                       # ICT не переносится
+            return None                       # исходный ICT не переносится
         if cur_bar is None or next_bar is None or side is None:
             return None
-        if next_bar.tf != cur_bar.tf or next_bar.idx != cur_bar.idx + 1:
-            return None                       # только k+1 того же ТФ
+        # Только k+1 того же инструмента, ТФ и сегмента.
+        if next_bar.symbol != cur_bar.symbol \
+                or next_bar.tf != cur_bar.tf \
+                or next_bar.idx != cur_bar.idx + 1:
+            return None
+        if cur_segment is not None or next_segment is not None:
+            if cur_segment is None or next_segment is None \
+                    or cur_segment != next_segment:
+                return None
         if not deadline_ok:
             return False                      # срок не продлевается
         close_ok = (next_bar.c > cur_bar.h) if side is Side.LONG \
@@ -356,11 +389,9 @@ class CandleVolumeEvaluator:
         else:
             body_ok = (abs(next_bar.c - next_bar.o) / rng) \
                 >= self.cfg.min_body_ratio
-        # Выбранное сравнение объёма на k+1; off — без требования объёма.
-        if self.cfg.volume_mode == "off":
-            vol_ok: Optional[bool] = True
-        elif self.cfg.volume_kind not in ("trades", "ticks"):
-            vol_ok = None
+        # Выбранное сравнение объёма на k+1 (volume_mode=off отсечён выше).
+        if self.cfg.volume_kind not in ("trades", "ticks"):
+            vol_ok: Optional[bool] = None
         else:
             vs_prev = self.volume_vs_prev(next_bar.v, cur_bar.v)
             vol_ok = self.volume_rule(self.cfg.volume_mode, vs_prev,

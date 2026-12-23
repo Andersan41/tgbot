@@ -61,7 +61,7 @@ CFG_BOTH_VOL = rz.RangeZoneConfig(tick_size=TICK, volume_mode="both",
                                   volume_kind="trades")
 CFG_OFF_VOL = rz.RangeZoneConfig(tick_size=TICK, volume_mode="off",
                                  volume_kind="trades")
-BASE = rz.utc(2026, 1, 5, 0, 0)
+BASE = rz.utc(1970, 1, 1, 0, 0)      # эпоха UTC для индексов слотов
 
 
 def bar(idx, o, h, l, c, v="10"):
@@ -436,33 +436,39 @@ def test_wait_one_known_feature_returns_as_is():
 
 
 def test_wait_one_k_plus_1_geometry_volume_structure():
-    """A10 (3.5): при всплеске перенос только на k+1 того же ТФ: для LONG
-    C[k+1]>H[k], направленное тело не меньше min_body_ratio, выбранное
-    сравнение объёма на k+1 и живая структура; противоположность свечей
-    k повторно не требуется."""
-    e = ev(CFG_VOL)                      # previous, mult=1.5, mbr=0.5
-    prev = bar(1, 101, 104, 98, 99, v="100")
-    cur = bar(2, 99, 103, 98, 102, v="100")     # H[k]=103, L[k]=98
-    # Неизвестный первичный признак -> перенос на k+1.
-    feats = e.evaluate(prev, cur, rz.Side.LONG)
+    """A10 (обновлено в T0A-PATCH): перенос разрешён при spike_policy=
+    wait_one и доказанном climax (features["climax"] is True); проверяются
+    закрытие за H[k]/L[k], направленное тело и min_body_ratio, объём k+1,
+    структура, срок, k+1 и запрет ICT. Прежние ожидания False/True при
+    политике off заменены: off не включает ожидание (см.
+    test_a10_wait_one_requires_proven_climax_and_policy и
+    test_a10_wait_one_known_value_checked_after_conditions)."""
+    e = ev(CFG_WAIT)                     # previous, mult=1.5, mbr=0
+    prev = bar(1, 101, 102, 98, 99, v="170")
+    cur = bar(2, 101.2, 106, 98, 101.5, v="170")   # H[k]=106, L[k]=98
+    feats = e.evaluate(prev, cur, rz.Side.LONG,
+                       vol_base_prev=None, vol_base_sma=D("60"))
     assert feats["volume_engulf_confirm"] is None
-    # Успех k+1: C=104.5 > H[k]=103; тело 2.0/3.0=0.667>=0.5; V 170/100.
-    nxt = bar(3, 102.5, 105, 102, 104.5, v="170")
+    assert feats["climax"] is True
+    # Успех k+1: C=106.5 > H[k]=106; тело направлено; V 300/170 > 1.5.
+    nxt = bar(3, 101.5, 107, 101.4, 106.5, v="300")
     assert e.wait_one(feats, "volume_engulf_confirm", cur_bar=cur,
                       next_bar=nxt, side=rz.Side.LONG,
                       structure_ok=True, deadline_ok=True) is True
     # Отказ по закрытию: C[k+1] == H[k] — равенство не проходит.
-    eq_close = bar(3, 102.5, 103.5, 102, 103, v="170")
+    eq_close = bar(3, 101.5, 107, 101.4, 106, v="300")
     assert e.wait_one(feats, "volume_engulf_confirm", cur_bar=cur,
                       next_bar=eq_close, side=rz.Side.LONG,
                       structure_ok=True) is False
-    # Отказ по телу: малое направленное тело (0.1/0.7 < 0.5).
-    small_body = bar(3, 104.4, 105, 104.3, 104.5, v="170")
-    assert e.wait_one(feats, "volume_engulf_confirm", cur_bar=cur,
-                      next_bar=small_body, side=rz.Side.LONG,
-                      structure_ok=True) is False
-    # Отказ по объёму: V=110 -> 1.1 <= 1.5.
-    low_vol = bar(3, 102.5, 105, 102, 104.5, v="110")
+    # Отказ по телу: малое направленное тело при min_body_ratio=0.5.
+    eh = ev(CFG_WAIT_HALF)
+    fh = {"volume_engulf_confirm": None, "climax": True}
+    small_body = bar(3, 106.1, 107, 106, 106.5, v="300")
+    assert eh.wait_one(fh, "volume_engulf_confirm", cur_bar=cur,
+                       next_bar=small_body, side=rz.Side.LONG,
+                       structure_ok=True) is False
+    # Отказ по объёму: V=200 -> 200/170 < 1.5.
+    low_vol = bar(3, 101.5, 107, 101.4, 106.5, v="200")
     assert e.wait_one(feats, "volume_engulf_confirm", cur_bar=cur,
                       next_bar=low_vol, side=rz.Side.LONG,
                       structure_ok=True) is False
@@ -477,12 +483,12 @@ def test_wait_one_k_plus_1_geometry_volume_structure():
     assert e.wait_one(feats, "volume_engulf_confirm", cur_bar=cur,
                       next_bar=nxt, side=rz.Side.LONG,
                       structure_ok=None) is None
-    no_vol = bar(3, 102.5, 105, 102, 104.5, v=None)
+    no_vol = bar(3, 101.5, 107, 101.4, 106.5, v=None)
     assert e.wait_one(feats, "volume_engulf_confirm", cur_bar=cur,
                       next_bar=no_vol, side=rz.Side.LONG,
                       structure_ok=True) is None
     # Не тот бар (не k+1) -> перенос недействителен (None).
-    far = bar(4, 102.5, 105, 102, 104.5, v="170")
+    far = bar(4, 101.5, 107, 101.4, 106.5, v="300")
     assert e.wait_one(feats, "volume_engulf_confirm", cur_bar=cur,
                       next_bar=far, side=rz.Side.LONG,
                       structure_ok=True) is None
@@ -490,21 +496,25 @@ def test_wait_one_k_plus_1_geometry_volume_structure():
     assert e.wait_one(feats, "volume_engulf_confirm", cur_bar=cur,
                       next_bar=nxt, side=rz.Side.LONG,
                       structure_ok=True, is_ict=True) is None
-    # SHORT-зеркало: C[k+1] < L[k]; геометрия k (P, body_engulf, тело)
-    # истинна, объём k неизвестен -> перенос на k+1.
-    prev_s = bar(1, 100.5, 102, 100, 101.5, v="100")    # бычья
-    cur_s = bar(2, 102, 102.5, 99, 99.5, v="100")       # медвежья, L[k]=99
-    feats_s = e.evaluate(prev_s, cur_s, rz.Side.SHORT)
+    # SHORT-зеркало: C[k+1] < L[k] и доказанный climax на k.
+    prev_s = bar(1, 99, 102, 98, 101, v="170")        # бычья
+    cur_s = bar(2, 98.8, 102, 94, 98.5, v="170")      # медвежья, L[k]=94
+    feats_s = e.evaluate(prev_s, cur_s, rz.Side.SHORT,
+                         vol_base_prev=None, vol_base_sma=D("60"))
     assert feats_s["volume_engulf_confirm"] is None
-    nxt_s = bar(3, 99.1, 99.2, 97.9, 98, v="170")       # C=98 < L[k]=99
+    assert feats_s["climax"] is True
+    nxt_s = bar(3, 94.1, 94.5, 93.5, 93.8, v="300")   # C=93.8 < L[k]=94
     assert e.wait_one(feats_s, "volume_engulf_confirm", cur_bar=cur_s,
                       next_bar=nxt_s, side=rz.Side.SHORT,
                       structure_ok=True) is True
 
 
 def test_wait_one_off_uses_geometry_only():
-    """A10: при volume_mode=off объёмное сравнение не требуется и
-    кульминация отключена — перенос оценивается по геометрии k+1."""
+    """A10 (переписано в T0A-PATCH): volume_mode=off отключает правило
+    кульминации, а политика off не включает ожидание — wait_one не
+    переносит (известное значение как есть, None остаётся None).
+    Положительный контроль геометрии k+1 без объёма — в сценарии
+    CFG_WAIT: test_wait_one_k_plus_1_geometry_volume_structure."""
     e = ev(CFG_OFF_VOL)
     prev = bar(1, 101, 104, 98, 99, v="100")
     cur = bar(2, 99, 103, 98, 102, v="100")
@@ -512,11 +522,10 @@ def test_wait_one_off_uses_geometry_only():
                        vol_base_sma=D("80"))
     assert feats["volume_engulf_confirm"] is None
     assert feats["climax"] is None
-    # Тело достаточно, объём не проверяется (даже отсутствует).
     nxt = bar(3, 102.5, 105, 102, 104.5, v=None)
     assert e.wait_one(feats, "volume_engulf_confirm", cur_bar=cur,
                       next_bar=nxt, side=rz.Side.LONG,
-                      structure_ok=True) is True
+                      structure_ok=True) is None
 
 
 def test_unavailable_and_kind_change_give_unknown():
@@ -595,3 +604,194 @@ def test_evaluate_is_pairwise_and_deterministic():
                 "vol_vs_prev", "vol_vs_sma", "volume_engulf_confirm",
                 "climax"):
         assert key in f1
+
+
+# ------------------------------------------- A10-PATCH: wait_one и climax
+
+CFG_WAIT = rz.RangeZoneConfig(tick_size=TICK, volume_kind="trades",
+                              spike_policy="wait_one",
+                              min_body_ratio=D("0"), small_body=D("0.25"),
+                              long_wick=D("0.6"), spike_mult=D("2"),
+                              vol_mult=D("1.5"), volume_mode="previous")
+CFG_WAIT_HALF = rz.RangeZoneConfig(tick_size=TICK, volume_kind="trades",
+                                   spike_policy="wait_one",
+                                   min_body_ratio=D("0.5"),
+                                   small_body=D("0.25"), long_wick=D("0.6"),
+                                   spike_mult=D("2"), vol_mult=D("1.5"),
+                                   volume_mode="previous")
+
+
+def _wait_pair():
+    """Пара (p, k): доказанный climax=True и неизвестный главный признак."""
+    prev = bar(1, 101, 102, 98, 99, v="170")       # медвежья
+    cur = bar(2, 101.2, 106, 98, 101.5, v="170")   # бычья, малое тело
+    e = ev(CFG_WAIT)
+    feats = e.evaluate(prev, cur, rz.Side.LONG,
+                       vol_base_prev=None, vol_base_sma=D("60"))
+    assert feats["volume_engulf_confirm"] is None
+    assert feats["climax"] is True
+    return e, prev, cur, feats
+
+
+def _wait_next_long():
+    """k+1 для LONG: C>H[k]=106, направленное тело, V=300>1.5*170."""
+    return bar(3, 101.5, 107, 101.4, 106.5, v="300")
+
+
+def test_a10_wait_one_requires_proven_climax_and_policy():
+    """A10: перенос только при spike_policy=wait_one и доказанном
+    climax=True; в off/veto и при неизвестном/ложном climax значение
+    возвращается как есть (без ожидания)."""
+    e, _, cur, feats = _wait_pair()
+    nxt = _wait_next_long()
+    # Позитивный контроль: политика wait_one + proven climax + k+1 ок.
+    assert e.wait_one(feats, "volume_engulf_confirm", cur_bar=cur,
+                      next_bar=nxt, side=rz.Side.LONG,
+                      structure_ok=True) is True
+    # spike_policy=off: ожидания нет, известное None возвращается как есть.
+    for cfg in (rz.RangeZoneConfig(tick_size=TICK, volume_kind="trades",
+                                   min_body_ratio=D("0")),
+                rz.RangeZoneConfig(tick_size=TICK, volume_kind="trades",
+                                   min_body_ratio=D("0"),
+                                   spike_policy="veto")):
+        e2 = ev(cfg)
+        assert e2.wait_one(feats, "volume_engulf_confirm", cur_bar=cur,
+                           next_bar=nxt, side=rz.Side.LONG,
+                           structure_ok=True) is None
+    # climax=False / None (не доказан) -> без ожидания.
+    for climax_val in (False, None):
+        f = {**feats, "climax": climax_val}
+        assert e.wait_one(f, "volume_engulf_confirm", cur_bar=cur,
+                          next_bar=nxt, side=rz.Side.LONG,
+                          structure_ok=True) is None
+    # volume_mode=off отключает правило кульминации и ожидание.
+    cfg_off = rz.RangeZoneConfig(tick_size=TICK, volume_kind="trades",
+                                 spike_policy="wait_one",
+                                 volume_mode="off", min_body_ratio=D("0"))
+    assert ev(cfg_off).wait_one(feats, "volume_engulf_confirm", cur_bar=cur,
+                                next_bar=nxt, side=rz.Side.LONG,
+                                structure_ok=True) is None
+
+
+def test_a10_wait_one_known_value_checked_after_conditions():
+    """A10: известное True не возвращается до проверки условий k+1;
+    провал k+1 снимает намерение (False); известный False не спасается
+    переносом; произвольный неизвестный ключ перенос не инициирует."""
+    e, _, cur, feats = _wait_pair()
+    known_true = {"volume_engulf_confirm": True, "climax": True}
+    # k+1 не продолжает (C==H[k]): известное True не проходит без условий.
+    eq_next = bar(3, 101.5, 107, 101.4, 106, v="300")
+    assert e.wait_one(known_true, "volume_engulf_confirm", cur_bar=cur,
+                      next_bar=eq_next, side=rz.Side.LONG,
+                      structure_ok=True) is False
+    # Условия k+1 выполнены -> True подтверждается.
+    assert e.wait_one(known_true, "volume_engulf_confirm", cur_bar=cur,
+                      next_bar=_wait_next_long(), side=rz.Side.LONG,
+                      structure_ok=True) is True
+    # Известный False: проваленный фильтр перенос не отменяет.
+    known_false = {"volume_engulf_confirm": False, "climax": True}
+    assert e.wait_one(known_false, "volume_engulf_confirm", cur_bar=cur,
+                      next_bar=_wait_next_long(), side=rz.Side.LONG,
+                      structure_ok=True) is False
+    # Произвольный неизвестный ключ не инициирует перенос даже при
+    # идеальном k+1; отсутствующий ключ -> None.
+    assert e.wait_one(feats, "no_such_key", cur_bar=cur,
+                      next_bar=_wait_next_long(), side=rz.Side.LONG,
+                      structure_ok=True) is None
+    assert e.wait_one({**feats, "no_such_key": None}, "no_such_key",
+                      cur_bar=cur, next_bar=_wait_next_long(),
+                      side=rz.Side.LONG, structure_ok=True) is None
+    assert e.wait_one(feats, "no_such_key") is None
+    # Отсутствующий в словаре ключ -> None.
+    assert e.wait_one({"climax": True}, "volume_engulf_confirm",
+                      cur_bar=cur, next_bar=_wait_next_long(),
+                      side=rz.Side.LONG, structure_ok=True) is None
+
+
+def test_a10_wait_one_identity_conditions_and_external_true():
+    """A10: k+1 того же инструмента, ТФ и сегмента; внешний structure_ok
+    не единственное доказательство; ICT не переносится."""
+    e, _, cur, feats = _wait_pair()
+    nxt = _wait_next_long()
+    # Чужой инструмент (тот же idx и ТФ) -> перенос недействителен.
+    other = bar(3, 101.5, 107, 101.4, 106.5, v="300")
+    from dataclasses import replace as _dc_replace
+    other = _dc_replace(other, symbol="ETH/USDT")
+    assert e.wait_one(feats, "volume_engulf_confirm", cur_bar=cur,
+                      next_bar=other, side=rz.Side.LONG,
+                      structure_ok=True) is None
+    # Чужой сегмент -> None; совпавший сегмент -> True.
+    assert e.wait_one(feats, "volume_engulf_confirm", cur_bar=cur,
+                      next_bar=nxt, side=rz.Side.LONG, structure_ok=True,
+                      cur_segment="seg", next_segment="other") is None
+    assert e.wait_one(feats, "volume_engulf_confirm", cur_bar=cur,
+                      next_bar=nxt, side=rz.Side.LONG, structure_ok=True,
+                      cur_segment="seg", next_segment="seg") is True
+    # Внешний structure_ok=True не спасает проваленную геометрию/объём.
+    short_close = bar(3, 101.5, 107, 101.4, 105.9, v="300")
+    assert e.wait_one(feats, "volume_engulf_confirm", cur_bar=cur,
+                      next_bar=short_close, side=rz.Side.LONG,
+                      structure_ok=True) is False
+    low_vol = bar(3, 101.5, 107, 101.4, 106.5, v="200")
+    assert e.wait_one(feats, "volume_engulf_confirm", cur_bar=cur,
+                      next_bar=low_vol, side=rz.Side.LONG,
+                      structure_ok=True) is False
+    # Неизвестная структура -> None; False -> False; дедлайн -> False.
+    assert e.wait_one(feats, "volume_engulf_confirm", cur_bar=cur,
+                      next_bar=nxt, side=rz.Side.LONG,
+                      structure_ok=None) is None
+    assert e.wait_one(feats, "volume_engulf_confirm", cur_bar=cur,
+                      next_bar=nxt, side=rz.Side.LONG,
+                      structure_ok=False) is False
+    assert e.wait_one(feats, "volume_engulf_confirm", cur_bar=cur,
+                      next_bar=nxt, side=rz.Side.LONG, structure_ok=True,
+                      deadline_ok=False) is False
+    # Исходный ICT не переносится даже при идеальном k+1.
+    assert e.wait_one(feats, "volume_engulf_confirm", cur_bar=cur,
+                      next_bar=nxt, side=rz.Side.LONG, structure_ok=True,
+                      is_ict=True) is None
+    # Направленное тело и доля тела min_body_ratio на k+1.
+    eh = ev(CFG_WAIT_HALF)
+    fh = {"volume_engulf_confirm": None, "climax": True}
+    ok_half = bar(3, 102, 107.5, 101.5, 107, v="300")   # тело 5/6 >= 0.5
+    assert eh.wait_one(fh, "volume_engulf_confirm", cur_bar=cur,
+                       next_bar=ok_half, side=rz.Side.LONG,
+                       structure_ok=True) is True
+    # Против направления: C>H[k], но тело медвежье.
+    wrong_dir = bar(3, 106.5, 107, 106, 106.2, v="300")
+    assert eh.wait_one(fh, "volume_engulf_confirm", cur_bar=cur,
+                       next_bar=wrong_dir, side=rz.Side.LONG,
+                       structure_ok=True) is False
+    small_body = bar(3, 106.1, 107, 106, 106.5, v="300")  # 0.4/1.0 < 0.5
+    assert eh.wait_one(fh, "volume_engulf_confirm", cur_bar=cur,
+                       next_bar=small_body, side=rz.Side.LONG,
+                       structure_ok=True) is False
+
+
+def test_a10_wait_one_short_mirror_and_far_bar():
+    """A10: зеркало SHORT (C[k+1]<L[k]) и недействительный далёкий бар."""
+    e = ev(CFG_WAIT)
+    prev = bar(1, 99, 102, 98, 101, v="170")       # бычья
+    cur = bar(2, 98.8, 102, 94, 98.5, v="170")     # медвежья, малое тело
+    # H[k]=102, L[k]=94; близкое закрытие < 94 при малом теле.
+    feats = e.evaluate(prev, cur, rz.Side.SHORT,
+                       vol_base_prev=None, vol_base_sma=D("60"))
+    assert feats["volume_engulf_confirm"] is None
+    assert feats["climax"] is True
+    nxt = bar(3, 94.1, 94.5, 93.5, 93.8, v="300")   # C=93.8 < 94
+    assert e.wait_one(feats, "volume_engulf_confirm", cur_bar=cur,
+                      next_bar=nxt, side=rz.Side.SHORT,
+                      structure_ok=True) is True
+    eq_next = bar(3, 94.1, 94.5, 93.8, 94, v="300")  # C==L[k] -> отказ
+    assert e.wait_one(feats, "volume_engulf_confirm", cur_bar=cur,
+                      next_bar=eq_next, side=rz.Side.SHORT,
+                      structure_ok=True) is False
+    # Не k+1 (далёкий бар) -> None.
+    far = bar(4, 94.1, 94.5, 93.5, 93.8, v="300")
+    assert e.wait_one(feats, "volume_engulf_confirm", cur_bar=cur,
+                      next_bar=far, side=rz.Side.SHORT,
+                      structure_ok=True) is None
+    # Без доказанного climax ожидания нет даже при идеальном k+1.
+    assert e.wait_one({**feats, "climax": False}, "volume_engulf_confirm",
+                      cur_bar=cur, next_bar=nxt, side=rz.Side.SHORT,
+                      structure_ok=True) is None
