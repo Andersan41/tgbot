@@ -621,43 +621,80 @@ def test_terminal_silent_and_wait_parent_needs_live_parent():
 
 
 def test_wait_parent_bos_ignored_until_new_contact():
-    """A07: в WAIT_PARENT новый BOS игнорируется (цель не потребляется)
-    до закрытого контакта; после контакта BOS даёт новый ID и только
-    PENDING/WAIT — тест строго на последующих барах."""
+    """A07/R1-01: в WAIT_PARENT новый BOS игнорируется (цель не
+    потребляется) до закрытого контакта родителя и свежего нового
+    свипа; после корректной последовательности контакт -> свип -> BOS
+    даёт новый ID и только PENDING/WAIT.
+
+    Изменение ожидания (R1-01): контакт теперь обязан иметь доказанный
+    UTC (at_utc либо вывод по известному ТФ родителя) — сравнение сырых
+    индексов D1/H4 запрещено (R1-01.2); восстановление требует свежий
+    новый свип (3.3), поэтому BOS на соседнем баре слома отклоняется, а
+    положительный переход перенесён на H4 idx=24 со свежим свипом
+    extreme=22/t=23 (прежнее ожидание «BOS сразу после контакта даёт
+    ID» основывалось на старом эпизоде t=15 — дефект причинности)."""
     eng = engine()
     to_active(eng)
     rid = eng.range_id
     eng.note_parent(("d1", "parent-1"), lost=False)
     eng.on_bar(bar(20, "95", "95.5", "94", "94.5"))
     assert eng.state is rz.RangeState.WAIT_PARENT
+    wait = bar(20, "95", "95.5", "94", "94.5").open_ts \
+        + rz.TF_DURATION[rz.TF.H1]              # закрытие слома (21h)
+    at = wait + timedelta(hours=1)              # 22h
     # BOS без контакта игнорируется и цель не потребляется.
     b_bos = bar(21, "91.5", "92.5", "90", "91")
-    ep = (rz.AnchorEpisode(t=15, extreme_idx=14, extreme_price=D("93"),
-                           kind="sweep", fill=D("0.3")),)
-    evs = eng.on_bos(b_bos, "down", D("92"), "tgt2", ep, atr_prev=D("2"))
+    ep_old = (rz.AnchorEpisode(t=15, extreme_idx=14, extreme_price=D("93"),
+                               kind="sweep", fill=D("0.3")),)
+    evs = eng.on_bos(b_bos, "down", D("92"), "tgt2", ep_old, atr_prev=D("2"))
     assert evs == [] and eng.state is rz.RangeState.WAIT_PARENT
     # Неверный контакт (чужая половина D1) не открывает допуск.
-    assert eng.note_parent_contact(at_idx=21, price=D("97"),
+    assert eng.note_parent_contact(at_utc=at, price=D("97"),
                                    parent_low=D("90"),
                                    parent_high=D("100")) is False
-    evs = eng.on_bos(b_bos, "down", D("92"), "tgt2", ep, atr_prev=D("2"))
+    evs = eng.on_bos(b_bos, "down", D("92"), "tgt2", ep_old, atr_prev=D("2"))
     assert evs == [] and eng.state is rz.RangeState.WAIT_PARENT
-    # Закрытый свежий контакт в нижней половине D1 (price 94 <= mid 95).
+    # Контакт без доказанного UTC не принимается (R1-01.2).
     assert eng.note_parent_contact(at_idx=21, price=D("94"),
                                    parent_low=D("90"),
+                                   parent_high=D("100")) is False
+    # Закрытый свежий контакт в нижней половине D1 с доказанным UTC.
+    assert eng.note_parent_contact(at_idx=21, at_utc=at, price=D("94"),
+                                   parent_low=D("90"),
                                    parent_high=D("100")) is True
-    evs = eng.on_bos(b_bos, "down", D("92"), "tgt2", ep, atr_prev=D("2"))
+    # BOS на соседнем баре слома отклоняется: свежего свипа в окне
+    # cutoff=22h ещё нет — цель по-прежнему не потребляется.
+    evs = eng.on_bos(b_bos, "down", D("92"), "tgt2", ep_old, atr_prev=D("2"))
+    assert evs == [] and eng.state is rz.RangeState.WAIT_PARENT
+    assert "tgt2" not in eng._consumed_targets
+    # Контакт -> новый свип (extreme=22/t=23) -> BOS на последующем
+    # H4 idx=24: новый ID и только PENDING/WAIT.
+    ep = (rz.AnchorEpisode(t=23, extreme_idx=22, extreme_price=D("93"),
+                           kind="sweep", fill=D("0.3")),)
+    evs = eng.on_bos(bar(24, "91.5", "92.5", "90", "91"), "down", D("92"),
+                     "tgt2", ep, atr_prev=D("2"))
     assert eng.state in (rz.RangeState.PENDING_STRETCH,
-                         rz.RangeState.WAIT_PIVOT)     # только последующий тест
+                         rz.RangeState.WAIT_PIVOT)
     assert eng.range_id != rid                       # новый ID
+    assert "tgt2" in eng._consumed_targets
     assert eng.parent_snapshot is not None           # снимок сломанной версии
 
 
 def test_note_parent_contact_half_and_freshness():
-    """A07: контакт принимается только в нужной половине родителя и по
-    правилу свежести (fresh_only — позже слома; active_known — прежний с
-    доказанным временем)."""
-    # LONG: нижняя половина D1 [90,100], mid=95.
+    """A07/R1-01.2: контакт принимается только в нужной половине
+    родителя и только с доказанным UTC (fresh_only — строго позже
+    закрытия слома; active_known — прежний контакт с доказанным
+    временем; без выводимого UTC — отказ в обоих режимах).
+
+    Изменение ожидания (R1-01.2): прежние проверки свежести по сырым
+    индексам (at_idx=20/19 против H4-индекса слома) заменены на
+    сравнение UTC — индексы разных ТФ не сопоставимы и не являются
+    доказательством свежести; при parent_tf неизвестном at_idx без
+    at_utc отклоняется. Вывод UTC по ТФ родителя проверяет
+    test_r101_contact_utc_requires_proven_time."""
+    wait = bar(20, "95", "95.5", "94", "94.5").open_ts \
+        + rz.TF_DURATION[rz.TF.H1]              # закрытие слома (21h)
+
     def long_waiting(cfg=None):
         eng = engine(cfg) if cfg is not None else engine()
         to_active(eng)
@@ -667,39 +704,55 @@ def test_note_parent_contact_half_and_freshness():
         return eng
 
     eng = long_waiting()
-    # fresh_only: контакт на баре слома или раньше не считается свежим.
-    assert eng.note_parent_contact(at_idx=20, price=D("94"),
+    # fresh_only: контакт ровно на закрытии слома или раньше не свежий.
+    assert eng.note_parent_contact(at_utc=wait, price=D("94"),
                                    parent_low=D("90"),
                                    parent_high=D("100")) is False
-    assert eng.note_parent_contact(at_idx=19, price=D("94"),
+    assert eng.note_parent_contact(at_utc=wait - timedelta(hours=1),
+                                   price=D("94"),
+                                   parent_low=D("90"),
+                                   parent_high=D("100")) is False
+    # Контакт без доказанного UTC не принимается (R1-01.2).
+    assert eng.note_parent_contact(at_idx=21, price=D("94"),
                                    parent_low=D("90"),
                                    parent_high=D("100")) is False
     # Полнота параметров и границы родителя.
-    assert eng.note_parent_contact(at_idx=21, price=None,
+    assert eng.note_parent_contact(at_utc=wait + timedelta(hours=1),
+                                   price=None,
                                    parent_low=D("90"),
                                    parent_high=D("100")) is False
-    assert eng.note_parent_contact(at_idx=21, price=D("89"),
+    assert eng.note_parent_contact(at_utc=wait + timedelta(hours=1),
+                                   price=D("89"),
                                    parent_low=D("90"),
                                    parent_high=D("100")) is False
     # Середина половины включается (price == mid).
-    assert eng.note_parent_contact(at_idx=21, price=D("95"),
+    assert eng.note_parent_contact(at_utc=wait + timedelta(hours=1),
+                                   price=D("95"),
                                    parent_low=D("90"),
                                    parent_high=D("100")) is True
     # active_known: прежний контакт с доказанным временем допустим.
     cfg = rz.RangeZoneConfig(tick_size=TICK, parent_contact="active_known")
     eng2 = long_waiting(cfg)
-    assert eng2.note_parent_contact(at_idx=5, price=D("94"),
+    assert eng2.note_parent_contact(at_utc=rz.utc(1970, 1, 1, 5, 0),
+                                    price=D("94"),
                                     parent_low=D("90"),
                                     parent_high=D("100")) is True
+    # active_known тоже отклоняет контакт без доказанного UTC.
+    eng2b = long_waiting(cfg)
+    assert eng2b.note_parent_contact(at_idx=5, price=D("94"),
+                                     parent_low=D("90"),
+                                     parent_high=D("100")) is False
     # SHORT: верхняя половина.
     eng3 = _short_active()
     eng3.note_parent(("d1", "p"), lost=False)
     eng3.on_bar(bar(20, "114", "116", "113", "115.5"))
     assert eng3.state is rz.RangeState.WAIT_PARENT
-    assert eng3.note_parent_contact(at_idx=21, price=D("94"),
+    at3 = bar(20, "114", "116", "113", "115.5").open_ts \
+        + rz.TF_DURATION[rz.TF.H1] + timedelta(hours=1)
+    assert eng3.note_parent_contact(at_utc=at3, price=D("94"),
                                     parent_low=D("90"),
                                     parent_high=D("100")) is False
-    assert eng3.note_parent_contact(at_idx=21, price=D("96"),
+    assert eng3.note_parent_contact(at_utc=at3, price=D("96"),
                                     parent_low=D("90"),
                                     parent_high=D("100")) is True
 
@@ -1642,15 +1695,22 @@ def test_a06_reclaim_requires_opposite_edge_preserved_and_frozen_atr():
     assert not any(e.kind == "RANGE_DEVIATION_RECLAIM" for e in evs)
 
 
-def _wait_parent_h4():
-    eng = engine(tf=rz.TF.H4)
+def _wait_parent_h4(cfg=None, parent_tf=None):
+    """Слом H4 idx=20 (закрытие 04.01 12:00 UTC) с живым родителем.
+
+    cfg — политика parent_contact; parent_tf — известный ТФ родителя
+    для вывода UTC контакта по индексу (R1-01.2)."""
+    eng = engine(cfg if cfg is not None else CFG, tf=rz.TF.H4)
     ep = (rz.AnchorEpisode(t=5, extreme_idx=4, extreme_price=D("95"),
                            kind="fvg", fill=D("0.3")),)
     eng.on_bos(bar(10, "102", "110", "101.5", "109", tf=rz.TF.H4), "up",
                D("108"), "tgt1", ep, atr_prev=D("2"))
     eng.on_bar(bar(11, "109", "112", "95", "111", tf=rz.TF.H4))
     assert eng.state is rz.RangeState.ACTIVE
-    eng.note_parent(("d1", "p"), lost=False)
+    if parent_tf is None:
+        eng.note_parent(("d1", "p"), lost=False)
+    else:
+        eng.note_parent(("d1", "p"), lost=False, parent_tf=parent_tf)
     eng.on_bar(bar(20, "95", "95.5", "94", "94.5", tf=rz.TF.H4))
     assert eng.state is rz.RangeState.WAIT_PARENT
     return eng
@@ -1674,10 +1734,17 @@ def test_a07_parent_contact_freshness_utc_and_w1_fallback():
     assert eng.parent_contact_utc == at_utc
     # Утрата D1 при живой W1: остаёмся в WAIT_PARENT с новым родителем.
     eng2 = _wait_parent_h4()
+    # Контакт до подъёма принят, но замена версии родителя (D1 -> W1)
+    # сбрасывает доказательство прежней версии (R1-01.5).
+    assert eng2.note_parent_contact(at_utc=wait_utc + timedelta(minutes=30),
+                                    price=D("94"), parent_low=D("90"),
+                                    parent_high=D("100")) is True
     eng2.note_parent(("d1", "p"), lost=True, w1_parent_ref=("w1", "w1p"))
     assert eng2.state is rz.RangeState.WAIT_PARENT
     assert eng2.parent_ref == ("w1", "w1p")
     assert eng2._parent_lost is False
+    assert eng2._parent_contact_done is False
+    assert eng2.parent_contact_utc is None
     at_utc2 = bar(20, "95", "95.5", "94", "94.5",
                   tf=rz.TF.H4).open_ts + rz.TF_DURATION[rz.TF.H4] \
         + timedelta(hours=1)
@@ -1690,9 +1757,18 @@ def test_a07_parent_contact_freshness_utc_and_w1_fallback():
 
 
 def test_a07_window_dev_break_single_transition_and_bos_after_break():
-    """A07: подтверждённый пробой в reclaim_window проходит тот же
-    переход слома (WAIT_PARENT + снимок при живом родителе); новый BOS
-    после контакта допустим только на последующих H4 (idx > бара слома)."""
+    """A07/R1-01: подтверждённый пробой в reclaim_window проходит тот же
+    переход слома (WAIT_PARENT + снимок при живом родителе); BOS
+    допустим только после контакта с доказанным UTC и со свежим новым
+    свипом (контакт -> свип -> BOS).
+
+    Изменение ожидания (R1-01): прежнее «BOS idx=23 сразу даёт новый
+    ID» использовало старый эпизод t=15 после слома idx=22 — дефект
+    причинности. Теперь idx=23 по времени допустим, но свежего свипа в
+    окне cutoff=24h ещё нет (отклоняется без мутации), а положительный
+    переход идёт на idx=26 со свежим свипом extreme=24/t=25; BOS на
+    баре слома отклоняется по UTC (открытие бара раньше закрытия
+    слома) — индексы не сравниваются напрямую."""
     cfg = rz.RangeZoneConfig(tick_size=TICK,
                              dr_break_mode="reclaim_window")
     eng = engine(cfg)
@@ -1712,20 +1788,296 @@ def test_a07_window_dev_break_single_transition_and_bos_after_break():
     assert eng.parent_snapshot["range_id"] == rid
     assert eng.version == v + 2                 # DEVIATING + слом
     assert eng.parent_snapshot["version"] == v + 2
-    # Контакт родителя прошёл, но BOS на том же баре слома не создаёт ID.
+    # Контакт родителя с доказанным UTC: позже закрытия слома (23h).
     break_bar = bar(22, "94", "94.5", "92", "92.5")
     wait_utc = break_bar.open_ts + rz.TF_DURATION[rz.TF.H1]
-    assert eng.note_parent_contact(at_idx=23, at_utc=wait_utc + timedelta(hours=1),
+    contact_utc = wait_utc + timedelta(hours=1)     # 24h
+    assert eng.note_parent_contact(at_idx=23, at_utc=contact_utc,
                                    price=D("94"), parent_low=D("90"),
                                    parent_high=D("100")) is True
-    ep = (rz.AnchorEpisode(t=15, extreme_idx=14, extreme_price=D("93"),
-                           kind="sweep", fill=D("0.3")),)
+    ep_old = (rz.AnchorEpisode(t=15, extreme_idx=14,
+                               extreme_price=D("93"), kind="sweep",
+                               fill=D("0.3")),)
+    before = (eng.state, eng.version, eng.range_id, eng.cause_id,
+              eng.parent_snapshot, set(eng._consumed_targets))
+    # BOS на том же баре слома не создаёт ID (открытие 22h < 23h).
     evs = eng.on_bos(bar(22, "91", "92.5", "90", "91"), "down", D("92"),
-                     "tgt2", ep, atr_prev=D("2"))
+                     "tgt2", ep_old, atr_prev=D("2"))
     assert evs == [] and eng.state is rz.RangeState.WAIT_PARENT
-    # На последующем H4 (23) новый BOS даёт новый ID.
+    # Следующий H4 (23) допустим по времени, но свежего свипа в окне
+    # cutoff=24h нет: старый свип t=15 не восстанавливает, мутации нет.
     evs = eng.on_bos(bar(23, "91", "92.5", "90", "91"), "down", D("92"),
+                     "tgt2", ep_old, atr_prev=D("2"))
+    assert evs == [] and eng.state is rz.RangeState.WAIT_PARENT
+    assert (eng.state, eng.version, eng.range_id, eng.cause_id,
+            eng.parent_snapshot, eng._consumed_targets) == before
+    # Контакт -> новый свип (extreme=24 открыт ровно на cutoff=24h,
+    # t=25) -> BOS на H4 idx=26: новый ID.
+    ep = (rz.AnchorEpisode(t=25, extreme_idx=24, extreme_price=D("93"),
+                           kind="sweep", fill=D("0.3")),)
+    evs = eng.on_bos(bar(26, "91", "92.5", "90", "91"), "down", D("92"),
                      "tgt2", ep, atr_prev=D("2"))
     assert eng.state in (rz.RangeState.PENDING_STRETCH,
                          rz.RangeState.WAIT_PIVOT)
     assert eng.range_id != rid
+    assert "tgt2" in eng._consumed_targets
+
+
+# ------------------------------------------- R1-01: причинность WAIT_PARENT
+
+def _down_bos_h4(idx):
+    """BOS вниз по H4: C=91 < уровня 92 (сетка H4, closes как в ТЗ)."""
+    return bar(idx, "91", "92.5", "90", "91", tf=rz.TF.H4)
+
+
+def _contact(eng, at_utc, price="94", low="90", high="100"):
+    return eng.note_parent_contact(at_utc=at_utc, price=D(price),
+                                   parent_low=D(low), parent_high=D(high))
+
+
+def _snap_state(eng):
+    return (eng.state, eng.version, eng.range_id, eng.cause_id,
+            eng.parent_snapshot, set(eng._consumed_targets))
+
+
+def _assert_bos_rejected(eng, before, target="tgt2"):
+    """R1-01.3: отклонённый BOS не меняет ничего и не потребляет цель."""
+    state, version, rid, cause, snap, consumed = before
+    assert eng.state is state
+    assert eng.version == version
+    assert eng.range_id == rid
+    assert eng.cause_id == cause
+    assert eng.parent_snapshot == snap
+    assert eng._consumed_targets == consumed
+    assert target not in eng._consumed_targets
+
+
+def test_r101_future_contact_and_old_episode_rejected():
+    """R1-01 (репро): контакт D1 доступен 05.01 00:00 UTC, а BOS H4
+    idx=21 закрывается 04.01 16:00 — контакт ещё не существует к
+    закрытию BOS (будущая причина), и свип t=15/extreme=14 старый.
+    Отклонённый BOS не мутирует состояние и не потребляет цель."""
+    eng = _wait_parent_h4()
+    before = _snap_state(eng)
+    contact = rz.utc(1970, 1, 5, 0, 0)        # 96h > слома 84h: принят
+    assert _contact(eng, contact) is True
+    assert eng.parent_contact_utc == contact
+    ep = (rz.AnchorEpisode(t=15, extreme_idx=14, extreme_price=D("93"),
+                           kind="sweep", fill=D("0.3")),)
+    # H4 idx=21 закрывается 04.01 16:00 (88h) < контакта 96h.
+    evs = eng.on_bos(_down_bos_h4(21), "down", D("92"), "tgt2", ep,
+                     atr_prev=D("2"))
+    assert evs == []
+    _assert_bos_rejected(eng, before)
+
+
+def test_r101_old_sweep_rejected_at_valid_bos_time():
+    """R1-01: контакт и время BOS допустимы, но свип старый (его бары
+    открыты до cutoff) — восстановление по прежнему эпизоду запрещено."""
+    eng = _wait_parent_h4()
+    before = _snap_state(eng)
+    contact = rz.utc(1970, 1, 4, 14, 0)       # 86h: после слома 84h
+    assert _contact(eng, contact) is True
+    ep_old = (rz.AnchorEpisode(t=15, extreme_idx=14,
+                               extreme_price=D("93"), kind="sweep",
+                               fill=D("0.3")),)
+    # BOS idx=25 открыт 100h, закрыт 104h: контакт доступен (86h <= 104h),
+    # бар после слома — но свип (60h) старее cutoff=86h.
+    evs = eng.on_bos(_down_bos_h4(25), "down", D("92"), "tgt2", ep_old,
+                     atr_prev=D("2"))
+    assert evs == []
+    _assert_bos_rejected(eng, before)
+
+
+def test_r101_no_new_sweep_rejected():
+    """R1-01: без эпизодов и с не-sweep эпизодом (даже свежим)    восстановления нет — нужен именно новый свип (3.3)."""
+    eng = _wait_parent_h4()
+    contact = rz.utc(1970, 1, 4, 14, 0)
+    assert _contact(eng, contact) is True
+    before = _snap_state(eng)
+    evs = eng.on_bos(_down_bos_h4(25), "down", D("92"), "tgt2", (),
+                     atr_prev=D("2"))
+    assert evs == []
+    _assert_bos_rejected(eng, before)
+    # Свежий, но не свип (fvg) — тоже не восстановление.
+    ep_fvg = (rz.AnchorEpisode(t=24, extreme_idx=22,
+                               extreme_price=D("93"), kind="fvg",
+                               fill=D("0.3")),)
+    evs = eng.on_bos(_down_bos_h4(25), "down", D("92"), "tgt2", ep_fvg,
+                     atr_prev=D("2"))
+    assert evs == []
+    _assert_bos_rejected(eng, before)
+
+
+def test_r101_contact_then_new_sweep_then_bos_fresh_only():
+    """R1-01 (положительный, fresh_only): контакт строго позже слома ->
+    новый свип -> BOS на последующем H4. cutoff=86h: extreme=22 открыт
+    88h, t=24 открыт 96h и закрыт 100h < закрытия BOS 104h, t < b."""
+    eng = _wait_parent_h4()
+    rid = eng.range_id
+    contact = rz.utc(1970, 1, 4, 14, 0)
+    assert _contact(eng, contact) is True
+    ep = (rz.AnchorEpisode(t=24, extreme_idx=22, extreme_price=D("93"),
+                           kind="sweep", fill=D("0.3")),)
+    evs = eng.on_bos(_down_bos_h4(25), "down", D("92"), "tgt2", ep,
+                     atr_prev=D("2"))
+    assert eng.state in (rz.RangeState.PENDING_STRETCH,
+                         rz.RangeState.WAIT_PIVOT)
+    assert eng.range_id != rid                  # новая гипотеза
+    assert "tgt2" in eng._consumed_targets
+    assert eng.parent_snapshot is not None
+
+
+def test_r101_active_known_sweep_opening_exactly_at_cutoff():
+    """R1-01 (положительный, active_known): прежний контакт с
+    доказанным временем до слома допустим; cutoff=макс(слом 84h,
+    контакт 80h)=84h — свеча sweep, открывшаяся ровно на cutoff
+    (idx=21, 04.01 12:00), допустима (R1-01.1 п.3)."""
+    cfg = rz.RangeZoneConfig(tick_size=TICK, parent_contact="active_known")
+    eng = _wait_parent_h4(cfg)
+    contact = rz.utc(1970, 1, 4, 8, 0)        # 80h: до слома 84h
+    assert _contact(eng, contact) is True
+    ep = (rz.AnchorEpisode(t=21, extreme_idx=21, extreme_price=D("93"),
+                           kind="sweep", fill=D("0.3")),)
+    evs = eng.on_bos(_down_bos_h4(25), "down", D("92"), "tgt2", ep,
+                     atr_prev=D("2"))
+    assert eng.state in (rz.RangeState.PENDING_STRETCH,
+                         rz.RangeState.WAIT_PIVOT)
+    assert "tgt2" in eng._consumed_targets
+
+
+def test_r101_extreme_before_cutoff_rejected():
+    """R1-01.1 п.1: extreme_idx до cutoff при t после cutoff — отказ
+    (проверяется не только t, но и бар экстремума)."""
+    cfg = rz.RangeZoneConfig(tick_size=TICK, parent_contact="active_known")
+    eng = _wait_parent_h4(cfg)
+    assert _contact(eng, rz.utc(1970, 1, 4, 8, 0)) is True   # cutoff=84h
+    before = _snap_state(eng)
+    # extreme=20 открыт 80h < 84h; t=24 открыт 96h >= 84h.
+    ep = (rz.AnchorEpisode(t=24, extreme_idx=20, extreme_price=D("93"),
+                           kind="sweep", fill=D("0.3")),)
+    evs = eng.on_bos(_down_bos_h4(25), "down", D("92"), "tgt2", ep,
+                     atr_prev=D("2"))
+    assert evs == []
+    _assert_bos_rejected(eng, before)
+
+
+def test_r101_sweep_closing_exactly_at_cutoff_rejected():
+    """R1-01.1 п.2: свеча sweep, закрывшаяся ровно на cutoff,    недопустима. На сетке закрытие ровно на cutoff означает открытие
+    до cutoff — такая свеча не позже cutoff и отклоняется."""
+    eng = _wait_parent_h4()
+    # Контакт 88h == закрытие H4 idx=21: cutoff=88h (свежий: 88 > 84).
+    contact = rz.utc(1970, 1, 4, 16, 0)
+    assert _contact(eng, contact) is True
+    before = _snap_state(eng)
+    # t=21 закрывается ровно на 88h; extreme=21 (<= t) тоже открыт 84h
+    # до cutoff — ни один свежий кандидат не проходит.
+    ep = (rz.AnchorEpisode(t=21, extreme_idx=21, extreme_price=D("93"),
+                           kind="sweep", fill=D("0.3")),)
+    evs = eng.on_bos(_down_bos_h4(25), "down", D("92"), "tgt2", ep,
+                     atr_prev=D("2"))
+    assert evs == []
+    _assert_bos_rejected(eng, before)
+
+
+def test_r101_short_mirror_contact_sweep_bos():
+    """R1-01 (SHORT-зеркало): верхняя половина родителя, контакт ->
+    новый свип -> BOS вверх; нижняя половина и старый свип
+    отклоняются."""
+    eng = _short_active()
+    eng.note_parent(("d1", "p"), lost=False)
+    eng.on_bar(bar(20, "114", "116", "113", "115.5"))
+    assert eng.state is rz.RangeState.WAIT_PARENT
+    wait = bar(20, "114", "116", "113", "115.5").open_ts \
+        + rz.TF_DURATION[rz.TF.H1]              # epoch+21h
+    at = wait + timedelta(hours=1)              # epoch+22h
+    # Зеркало: нижняя половина не принимается, верхняя — принимается.
+    assert _contact(eng, at, price="94") is False
+    assert _contact(eng, at, price="96") is True
+    before = _snap_state(eng)
+    b_bos = bar(24, "114", "117.5", "113.5", "117")
+    ep_old = (rz.AnchorEpisode(t=15, extreme_idx=14,
+                               extreme_price=D("114"), kind="sweep",
+                               fill=D("0.3")),)
+    evs = eng.on_bos(b_bos, "up", D("116"), "tgt2", ep_old,
+                     atr_prev=D("2"))
+    assert evs == []
+    _assert_bos_rejected(eng, before)
+    # Свежий свип: cutoff=22h; extreme=22 открыт ровно 22h (== cutoff),
+    # t=23 открыт 23h, закрыт 24h < закрытия BOS 25h.
+    ep = (rz.AnchorEpisode(t=23, extreme_idx=22, extreme_price=D("114"),
+                           kind="sweep", fill=D("0.3")),)
+    evs = eng.on_bos(b_bos, "up", D("116"), "tgt2", ep, atr_prev=D("2"))
+    assert eng.state in (rz.RangeState.PENDING_STRETCH,
+                         rz.RangeState.WAIT_PIVOT)
+    assert "tgt2" in eng._consumed_targets
+
+
+def test_r101_parent_version_change_resets_contact_proof():
+    """R1-01.5: при замене версии родителя доказательство контакта
+    прежней версии сбрасывается; отклонённый BOS не потребляет цель, и
+    тот же target_id используется позже после корректной
+    последовательности причин (R1-01.3)."""
+    eng = _wait_parent_h4()
+    before = _snap_state(eng)
+    contact = rz.utc(1970, 1, 4, 14, 0)
+    assert _contact(eng, contact) is True
+    eng.note_parent(("d1", "parent-2"), lost=False)   # замена версии
+    assert eng._parent_contact_done is False
+    assert eng.parent_contact_utc is None
+    ep = (rz.AnchorEpisode(t=24, extreme_idx=22, extreme_price=D("93"),
+                           kind="sweep", fill=D("0.3")),)
+    b = _down_bos_h4(25)
+    evs = eng.on_bos(b, "down", D("92"), "tgt2", ep, atr_prev=D("2"))
+    assert evs == []
+    _assert_bos_rejected(eng, before)
+    # Тот же target_id проходит позже: контакт заново -> BOS тем же b.
+    assert _contact(eng, contact) is True
+    evs = eng.on_bos(b, "down", D("92"), "tgt2", ep, atr_prev=D("2"))
+    assert eng.state in (rz.RangeState.PENDING_STRETCH,
+                         rz.RangeState.WAIT_PIVOT)
+    assert "tgt2" in eng._consumed_targets
+
+
+def test_r101_contact_utc_requires_proven_time():
+    """R1-01.2: без at_utc контакт принимается только если UTC
+    однозначно выводится из известного ТФ родителя и абсолютного
+    индекса (закрытие слота); без выводимого UTC — отказ, включая
+    active_known. Прямого сравнения индексов разных ТФ больше нет."""
+    # Нет at_utc и нет известного ТФ родителя -> отказ.
+    eng = _wait_parent_h4()
+    assert eng.note_parent_contact(at_idx=1, price=D("94"),
+                                   parent_low=D("90"),
+                                   parent_high=D("100")) is False
+    assert eng._parent_contact_done is False
+    # active_known тоже требует доказанного UTC.
+    cfg = rz.RangeZoneConfig(tick_size=TICK, parent_contact="active_known")
+    eng2 = _wait_parent_h4(cfg)
+    assert eng2.note_parent_contact(at_idx=5, price=D("94"),
+                                    parent_low=D("90"),
+                                    parent_high=D("100")) is False
+    assert eng2._parent_contact_done is False
+    # Известный ТФ родителя: UTC = закрытие слота D1 по индексу.
+    eng3 = _wait_parent_h4(parent_tf=rz.TF.D1)
+    # D1 idx=0 закрывается 02.01 00:00 (24h) < слома 84h -> не свежий.
+    assert eng3.note_parent_contact(at_idx=0, price=D("94"),
+                                    parent_low=D("90"),
+                                    parent_high=D("100")) is False
+    # D1 idx=3 закрывается 05.01 00:00 (96h) > 84h -> принят; это
+    # ровно контакт из репро R1-01.
+    assert eng3.note_parent_contact(at_idx=3, price=D("94"),
+                                    parent_low=D("90"),
+                                    parent_high=D("100")) is True
+    assert eng3.parent_contact_utc == rz.utc(1970, 1, 5, 0, 0)
+    # Выведенный UTC участвует в свежести: отклонённый не закрывает доступ.
+    eng4 = _wait_parent_h4(parent_tf=rz.TF.D1)
+    assert eng4.note_parent_contact(at_idx=0, price=D("94"),
+                                    parent_low=D("90"),
+                                    parent_high=D("100")) is False
+    before = _snap_state(eng4)
+    ep = (rz.AnchorEpisode(t=24, extreme_idx=22, extreme_price=D("93"),
+                           kind="sweep", fill=D("0.3")),)
+    evs = eng4.on_bos(_down_bos_h4(25), "down", D("92"), "tgt2", ep,
+                      atr_prev=D("2"))
+    assert evs == []
+    _assert_bos_rejected(eng4, before)

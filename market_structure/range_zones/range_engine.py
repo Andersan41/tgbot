@@ -12,7 +12,7 @@ from typing import Optional, Sequence
 
 from .contracts import (
     Bar, Interaction, RangeState, RangeZoneConfig, Side, TF, as_utc, duration,
-    record_id,
+    record_id, _slot_open,
 )
 
 __all__ = [
@@ -235,9 +235,11 @@ class RangeEngine:
         self._parent_lost = False
         self._parent_contact_done = False
         self.parent_snapshot: Optional[dict] = None
-        self._parent_wait_idx: Optional[int] = None
         self._parent_wait_utc: Optional[datetime] = None
         self.parent_contact_utc: Optional[datetime] = None
+        # R1-01.2: известный ТФ родителя — для вывода UTC контакта по
+        # абсолютному индексу (закрытие слота родителя).
+        self._parent_tf: Optional[TF] = None
         self._events: list = []
 
     # ------------------------------------------------------------- утилиты
@@ -265,20 +267,43 @@ class RangeEngine:
 
     # --------------------------------------------------------- вход событий
 
+    def _reset_contact_proof(self) -> None:
+        """R1-01.5: доказательство контакта привязано к версии родителя —
+        при замене версии или потере оно сбрасывается."""
+        self._parent_contact_done = False
+        self.parent_contact_utc = None
+
     def note_parent(self, parent_ref: Optional[tuple],
-                    lost: bool, *, w1_parent_ref: Optional[tuple] = None) -> None:
+                    lost: bool, *, w1_parent_ref: Optional[tuple] = None,
+                    parent_tf: Optional[TF] = None) -> None:
         """Родительский контекст (каскад). lost=True — родитель потерян.
 
         A07: при утрате D1 поднимаем проверку к живой W1 (`w1_parent_ref`);
-        если пригодного родителя нет — SEEK."""
+        если пригодного родителя нет — SEEK.
+
+        R1-01.5: замена ссылки на родителя (в т.ч. подъём D1->W1) и
+        потеря сбрасывают доказательство контакта прежней версии.
+        `parent_tf` — известный ТФ родителя для вывода UTC контакта по
+        абсолютному индексу (R1-01.2); без него UTC не выводится."""
         if lost and w1_parent_ref is not None:
+            # Подъём на W1 — новая версия родителя: прежний контакт D1
+            # не доказывает контакт W1; ТФ родителя меняется на W1 (если
+            # не задан явно — прежний D1-TF невалиден и очищается).
+            self._reset_contact_proof()
             self.parent_ref = w1_parent_ref
             self._parent_lost = False
-            if self.state is RangeState.WAIT_PARENT:
-                self._parent_contact_done = False
+            self._parent_tf = parent_tf
             return
+        ref_changed = parent_ref != self.parent_ref
+        tf_changed = parent_tf is not None and parent_tf != self._parent_tf
         self.parent_ref = parent_ref
         self._parent_lost = lost
+        if parent_tf is not None:
+            self._parent_tf = parent_tf
+        elif parent_ref is None:
+            self._parent_tf = None
+        if lost or ref_changed or tf_changed:
+            self._reset_contact_proof()
         if lost and self.state is RangeState.WAIT_PARENT:
             self.state = RangeState.SEEK
             self.cause_id = "PARENT_LOST"
@@ -290,25 +315,36 @@ class RangeEngine:
                             parent_high: Optional[D] = None) -> bool:
         """Закрытый контакт родителя (D1/W1) в нужной половине (A07).
 
-        LONG — нижняя половина, SHORT — верхняя. `fresh_only` требует
-        новый контакт строго позже бара слома; при заданных UTC время
-        сравнивается по UTC (индексы D1 и H4 несопоставимы по шкале).
-        `active_known` допускает ещё активный прежний контакт с
-        доказанным временем. Возвращает True, только если контакт принят."""
+        LONG — нижняя половина, SHORT — верхняя.
+
+        R1-01.2: время контакта обязано быть доказано по UTC — явный
+        `at_utc` либо вывод из известного ТФ родителя
+        (`note_parent(parent_tf=...)`) и абсолютного индекса (закрытие
+        слота родителя). Без достоверного UTC контакт не принимается,
+        включая `active_known`; прямое сравнение сырых индексов разных
+        ТФ не используется. `fresh_only` требует контакт строго позже
+        закрытия бара слома; `active_known` допускает прежний контакт с
+        доказанным временем (доступность к закрытию BOS проверяет
+        on_bos). Возвращает True, только если контакт принят."""
         if self.state is not RangeState.WAIT_PARENT:
-            return False
-        if at_idx is None and at_utc is None:
             return False
         if price is None or parent_low is None or parent_high is None:
             return False
         if parent_high < parent_low or not (parent_low <= price <= parent_high):
             return False
+        # R1-01.2: доказанное время контакта (UTC).
+        if at_utc is not None:
+            contact_utc = as_utc(at_utc)
+        elif at_idx is not None and self._parent_tf is not None:
+            # Закрытый контакт: известен на закрытии слота родителя.
+            contact_utc = (_slot_open(at_idx, self._parent_tf)
+                           + duration(self._parent_tf))
+        else:
+            return False
         if self.cfg.parent_contact == "fresh_only":
-            if at_utc is not None and self._parent_wait_utc is not None:
-                if as_utc(at_utc) <= self._parent_wait_utc:
-                    return False
-            elif self._parent_wait_idx is None or at_idx is None \
-                    or at_idx <= self._parent_wait_idx:
+            if self._parent_wait_utc is None:
+                return False
+            if contact_utc <= self._parent_wait_utc:
                 return False
         mid = (parent_low + parent_high) / 2
         if self.side is Side.LONG:
@@ -318,9 +354,43 @@ class RangeEngine:
             if price < mid:              # SHORT: только верхняя половина D1
                 return False
         self._parent_contact_done = True
-        if at_utc is not None:
-            self.parent_contact_utc = as_utc(at_utc)
+        self.parent_contact_utc = contact_utc
         return True
+
+    def _fresh_recovery_sweeps(self, episodes: Sequence[AnchorEpisode],
+                               cutoff: datetime, bar: Bar,
+                               b_close: datetime) -> list:
+        """R1-01.1: новые свипы для восстановления в WAIT_PARENT.
+
+        Допустим только свежий свип (3.3 «затем новый свип и BOS»):
+        `extreme_idx <= t < b`; открытия и бара экстремума, и бара
+        возврата не раньше cutoff (свеча, открывшаяся ровно на cutoff,
+        допустима; свеча, закрывшаяся ровно на cutoff, недопустима — на
+        сетке её открытие раньше cutoff и оно отклоняется); закрытие
+        возврата строго раньше закрытия b. cutoff = max(закрытие слома,
+        доступность контакта родителя).
+
+        a0 (начало свипа) в AnchorEpisode не хранится и не выдумывается:
+        проверка a0 возложена на T0B при построении реальных эпизодов.
+        """
+        dur = duration(self.tf)
+        fresh: list = []
+        for ep in episodes:
+            if ep.kind != "sweep":
+                continue
+            if not (ep.extreme_idx <= ep.t < bar.idx):
+                continue
+            open_extreme = _slot_open(ep.extreme_idx, self.tf)
+            open_t = _slot_open(ep.t, self.tf)
+            close_t = open_t + dur
+            if open_extreme < cutoff:
+                continue
+            if open_t < cutoff:
+                continue
+            if close_t >= b_close:
+                continue
+            fresh.append(ep)
+        return fresh
 
     # ---------------------------------------------------- окна pivot (A04)
 
@@ -359,15 +429,33 @@ class RangeEngine:
                buf_override: Optional[D] = None) -> list:
         """Пробой: заморозка цели, цикл, выбор опоры и переходы SEEK."""
         out: list = []
-        # В WAIT_PARENT новый BOS не допускается до закрытого контакта
-        # родителя и только на последующих H4 (idx > бара слома, A07);
-        # цель при этом не потребляется.
+        # R1-01: в WAIT_PARENT BOS допустим только после закрытого
+        # контакта родителя (доступного к закрытию этого бара) и только
+        # со свежим новым свипом (3.3: контакт -> новый свип -> BOS).
+        # Все сравнения — по UTC через сетку ТФ, сырые индексы разных ТФ
+        # не сравниваются. Отклонённый BOS не меняет состояние, версию,
+        # range_id, причину, снимок и не потребляет цель (R1-01.3).
         if self.state is RangeState.WAIT_PARENT:
             if not self._parent_contact_done:
                 return out
-            if self._parent_wait_idx is not None \
-                    and bar.idx <= self._parent_wait_idx:
+            contact_utc = self.parent_contact_utc
+            if contact_utc is None or self._parent_wait_utc is None:
                 return out
+            bar_open = as_utc(bar.open_ts)
+            bar_close = bar_open + duration(self.tf)
+            # Бар BOS строго после слома (по UTC сетки, не по индексам).
+            if bar_open < self._parent_wait_utc:
+                return out
+            # Контакт должен быть доступен к закрытию обрабатываемого H4
+            # (contact_utc <= h4_close_utc).
+            if contact_utc > bar_close:
+                return out
+            cutoff = max(self._parent_wait_utc, contact_utc)
+            fresh = self._fresh_recovery_sweeps(episodes, cutoff, bar,
+                                                bar_close)
+            if not fresh:
+                return out
+            episodes = fresh
         # Потреблённая цель не переиспользуется ни в одном состоянии (A03):
         # цикл считает только разные цели.
         if target_id in self._consumed_targets:
@@ -1090,7 +1178,6 @@ class RangeEngine:
             self.parent_snapshot = snap
             self.state = RangeState.WAIT_PARENT
             self._parent_contact_done = False
-            self._parent_wait_idx = bar.idx
             self._parent_wait_utc = bar.open_ts + duration(self.tf)
             self.parent_contact_utc = None
             return out

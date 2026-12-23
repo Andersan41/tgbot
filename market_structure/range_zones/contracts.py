@@ -870,8 +870,16 @@ def validate_snapshot(s: "RangeSnapshot") -> None:
 
 
 _ROLE_FLIP_KIND = {ZoneKind.FVG: ZoneKind.IFVG, ZoneKind.OB: ZoneKind.BREAKER}
-_ROLE_FLIP_STATES = (ZoneState.FLIP_ACTIVE, ZoneState.RETESTED,
-                     ZoneState.INVALID)
+# R1-02: допустимые исходные виды и состояния по версиям роли.
+_ROLE_ORIGIN_KINDS = (ZoneKind.OB, ZoneKind.FVG, ZoneKind.LEVEL,
+                      ZoneKind.EDGE)
+_ROLE_V1_STATES = (ZoneState.ACTIVE, ZoneState.TESTED, ZoneState.PARTIAL,
+                   ZoneState.DEVIATING, ZoneState.RECLAIMED,
+                   ZoneState.BROKEN, ZoneState.WAIT_EXIT,
+                   ZoneState.SUSPENDED, ZoneState.EXPIRED)
+_ROLE_V2_STATES = (ZoneState.FLIP_ACTIVE, ZoneState.RETESTED,
+                   ZoneState.INVALID, ZoneState.WAIT_EXIT,
+                   ZoneState.EXPIRED)
 
 
 def validate_zone(z: "ZoneObject") -> None:
@@ -910,17 +918,27 @@ def validate_zone(z: "ZoneObject") -> None:
         v = getattr(z, name)
         if v is not None and type(v) is not int:
             raise ValueError("RZ_BAD_TYPE")
-    # A01: совместимость версии роли (происхождение, состояние, вид).
-    if z.role_version < 1:
+    # A01/R1-02: совместимость версии роли (происхождение, состояние,
+    # вид). role_version строго int из {1, 2}: вторая смена роли
+    # запрещена (3.4), поэтому 3 и далее не проходят.
+    if z.role_version not in (1, 2):
         raise ValueError("RZ_ZONE_ROLE_INCOMPATIBLE")
     if z.role_version == 1:
-        if z.zone_kind is not z.origin_kind:
+        # Исходная роль: происхождение в {OB,FVG,LEVEL,EDGE}, вид роли
+        # равен происхождению, состояние — только исходной роли.
+        if z.origin_kind not in _ROLE_ORIGIN_KINDS \
+                or z.zone_kind is not z.origin_kind \
+                or z.state not in _ROLE_V1_STATES:
             raise ValueError("RZ_ZONE_ROLE_INCOMPATIBLE")
-        if z.state in _ROLE_FLIP_STATES:
+    else:
+        # Обратная роль: строгое отображение OB->BREAKER, FVG->IFVG,
+        # LEVEL/EDGE->FLIP и состояния перевёрнутой роли (общие
+        # WAIT_EXIT/EXPIRED допустимы в обеих версиях).
+        if z.origin_kind not in _ROLE_ORIGIN_KINDS:
             raise ValueError("RZ_ZONE_ROLE_INCOMPATIBLE")
-    elif z.state in _ROLE_FLIP_STATES:
         expected = _ROLE_FLIP_KIND.get(z.origin_kind, ZoneKind.FLIP)
-        if z.zone_kind is not expected:
+        if z.zone_kind is not expected \
+                or z.state not in _ROLE_V2_STATES:
             raise ValueError("RZ_ZONE_ROLE_INCOMPATIBLE")
     # A01: сроки роли согласованы по индексам.
     if z.first_active_idx > z.expires_idx:

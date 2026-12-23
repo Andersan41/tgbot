@@ -811,3 +811,145 @@ def test_zone_role_version_and_time_order():
     # Граница включительно допустима.
     rz.ZoneObject(**{**z, "test_start": 1, "deviation_start": 1,
                      "break_idx": 1})
+
+
+# ------------------------------------ R1-02: матрица совместимости ролей
+
+_R1_V1_KINDS = (rz.ZoneKind.OB, rz.ZoneKind.FVG,
+                rz.ZoneKind.LEVEL, rz.ZoneKind.EDGE)
+_R1_V1_STATES = (rz.ZoneState.ACTIVE, rz.ZoneState.TESTED,
+                 rz.ZoneState.PARTIAL, rz.ZoneState.DEVIATING,
+                 rz.ZoneState.RECLAIMED, rz.ZoneState.BROKEN,
+                 rz.ZoneState.WAIT_EXIT, rz.ZoneState.SUSPENDED,
+                 rz.ZoneState.EXPIRED)
+_R1_V2_STATES = (rz.ZoneState.FLIP_ACTIVE, rz.ZoneState.RETESTED,
+                 rz.ZoneState.INVALID, rz.ZoneState.WAIT_EXIT,
+                 rz.ZoneState.EXPIRED)
+# Состояния исходной роли, недопустимые в v2 (WAIT_EXIT/EXPIRED общие).
+_R1_V1_ONLY_STATES = (rz.ZoneState.ACTIVE, rz.ZoneState.TESTED,
+                      rz.ZoneState.PARTIAL, rz.ZoneState.DEVIATING,
+                      rz.ZoneState.RECLAIMED, rz.ZoneState.BROKEN,
+                      rz.ZoneState.SUSPENDED)
+_R1_V2_KIND = {rz.ZoneKind.OB: rz.ZoneKind.BREAKER,
+               rz.ZoneKind.FVG: rz.ZoneKind.IFVG,
+               rz.ZoneKind.LEVEL: rz.ZoneKind.FLIP,
+               rz.ZoneKind.EDGE: rz.ZoneKind.FLIP}
+_R1_OTHER_KINDS = tuple(k for k in rz.ZoneKind
+                        if k not in _R1_V1_KINDS)   # IFVG, BREAKER, FLIP
+
+
+@pytest.mark.parametrize("state", _R1_V1_STATES)
+@pytest.mark.parametrize("origin", _R1_V1_KINDS)
+def test_r102_v1_matrix_accepted(origin, state):
+    """R1-02 (положительный): v1 — origin из {OB,FVG,LEVEL,EDGE},
+    zone_kind == origin_kind, состояние исходной роли (в т.ч. общие
+    WAIT_EXIT/EXPIRED)."""
+    rz.ZoneObject(**_zone_kwargs(origin_kind=origin, zone_kind=origin,
+                                 state=state))
+
+
+@pytest.mark.parametrize("state", _R1_V2_STATES)
+@pytest.mark.parametrize("origin", _R1_V1_KINDS)
+def test_r102_v2_matrix_accepted(origin, state):
+    """R1-02 (положительный): v2 — строгое отображение OB→BREAKER,
+    FVG→IFVG, LEVEL/EDGE→FLIP и состояния перевёрнутой роли."""
+    rz.ZoneObject(**_zone_kwargs(role_version=2, origin_kind=origin,
+                                 zone_kind=_R1_V2_KIND[origin],
+                                 state=state))
+
+
+@pytest.mark.parametrize("state", _R1_V1_ONLY_STATES)
+@pytest.mark.parametrize("origin", _R1_V1_KINDS)
+def test_r102_v2_with_source_states_rejected(origin, state):
+    """R1-02 (отрицательный): состояния исходной роли запрещены в v2."""
+    with pytest.raises(ValueError) as ei:
+        rz.ZoneObject(**_zone_kwargs(role_version=2, origin_kind=origin,
+                                     zone_kind=_R1_V2_KIND[origin],
+                                     state=state))
+    assert ei.value.args[0] == "RZ_ZONE_ROLE_INCOMPATIBLE"
+
+
+@pytest.mark.parametrize("state", (rz.ZoneState.FLIP_ACTIVE,
+                                   rz.ZoneState.RETESTED,
+                                   rz.ZoneState.INVALID))
+@pytest.mark.parametrize("origin", _R1_V1_KINDS)
+def test_r102_v1_with_flip_states_rejected(origin, state):
+    """R1-02 (отрицательный): перевёрнутые состояния запрещены в v1."""
+    with pytest.raises(ValueError) as ei:
+        rz.ZoneObject(**_zone_kwargs(origin_kind=origin, zone_kind=origin,
+                                     state=state))
+    assert ei.value.args[0] == "RZ_ZONE_ROLE_INCOMPATIBLE"
+
+
+@pytest.mark.parametrize("zone", tuple(k for k in rz.ZoneKind
+                                       if k is not rz.ZoneKind.OB))
+def test_r102_v1_kind_must_equal_origin(zone):
+    """R1-02 (отрицательный): в v1 zone_kind обязан равняться
+    происхождению (в т.ч. обратные виды IFVG/BREAKER/FLIP)."""
+    with pytest.raises(ValueError) as ei:
+        rz.ZoneObject(**_zone_kwargs(zone_kind=zone))
+    assert ei.value.args[0] == "RZ_ZONE_ROLE_INCOMPATIBLE"
+
+
+@pytest.mark.parametrize("origin", _R1_V1_KINDS)
+@pytest.mark.parametrize("zone", rz.ZoneKind)
+def test_r102_v2_strict_kind_mapping(origin, zone):
+    """R1-02 (отрицательный): в v2 допустим ровно один вид роли на
+    происхождение; любой другой (в т.ч. zone==origin) отклоняется."""
+    if zone is _R1_V2_KIND[origin]:
+        return                                  # положительный случай
+    with pytest.raises(ValueError) as ei:
+        rz.ZoneObject(**_zone_kwargs(role_version=2, origin_kind=origin,
+                                     zone_kind=zone,
+                                     state=rz.ZoneState.FLIP_ACTIVE))
+    assert ei.value.args[0] == "RZ_ZONE_ROLE_INCOMPATIBLE"
+
+
+@pytest.mark.parametrize("origin", _R1_OTHER_KINDS)
+def test_r102_non_source_origin_rejected(origin):
+    """R1-02 (отрицательный): IFVG/BREAKER/FLIP не бывают происхождением
+    роли ни в v1, ни в v2 — вторая смена роли запрещена (3.4)."""
+    with pytest.raises(ValueError) as ei:
+        rz.ZoneObject(**_zone_kwargs(origin_kind=origin, zone_kind=origin))
+    assert ei.value.args[0] == "RZ_ZONE_ROLE_INCOMPATIBLE"
+    with pytest.raises(ValueError) as ei:
+        rz.ZoneObject(**_zone_kwargs(role_version=2, origin_kind=origin,
+                                     zone_kind=rz.ZoneKind.FLIP,
+                                     state=rz.ZoneState.FLIP_ACTIVE))
+    assert ei.value.args[0] == "RZ_ZONE_ROLE_INCOMPATIBLE"
+
+
+@pytest.mark.parametrize("bad_version", (0, -1, 3))
+def test_r102_role_version_out_of_range_rejected(bad_version):
+    """R1-02: role_version строго int из {1, 2} (вторая смена роли
+    запрещена 3.4); прочие значения, включая 3, отклоняются."""
+    with pytest.raises(ValueError) as ei:
+        rz.ZoneObject(**_zone_kwargs(role_version=bad_version,
+                                     zone_kind=rz.ZoneKind.BREAKER,
+                                     state=rz.ZoneState.FLIP_ACTIVE))
+    assert ei.value.args[0] == "RZ_ZONE_ROLE_INCOMPATIBLE"
+
+
+def test_r102_repro_ob_ifvg_v2_active_rejected():
+    """R1-02 (репро аудита): origin_kind=OB, zone_kind=IFVG,
+    role_version=2, state=ACTIVE раньше создавался без исключения —
+    теперь отклоняется (и по виду, и по состоянию)."""
+    with pytest.raises(ValueError) as ei:
+        rz.ZoneObject(**_zone_kwargs(role_version=2,
+                                     origin_kind=rz.ZoneKind.OB,
+                                     zone_kind=rz.ZoneKind.IFVG,
+                                     state=rz.ZoneState.ACTIVE))
+    assert ei.value.args[0] == "RZ_ZONE_ROLE_INCOMPATIBLE"
+
+
+def test_r102_strict_side_type_preserved():
+    """R1-02.4: строгая проверка типа side сохранена — строка не проходит
+    ни при каком role_version (новые поля в схему не добавляются)."""
+    for rv in (1, 2):
+        over = {"role_version": rv}
+        if rv == 2:
+            over.update(zone_kind=rz.ZoneKind.BREAKER,
+                        state=rz.ZoneState.FLIP_ACTIVE)
+        with pytest.raises(ValueError) as ei:
+            rz.ZoneObject(**_zone_kwargs(side="LONG", **over))
+        assert ei.value.args[0] == "RZ_BAD_TYPE"
