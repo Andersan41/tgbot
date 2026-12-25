@@ -284,3 +284,154 @@ def test_events_reference_only_past_indices():
         assert e.idx <= BARS[-1].idx or e.idx == FUTURE.idx
         # Версия события не больше финальной на момент его выпуска.
         assert e.version >= 1
+
+
+# ------------------------- C1: ссылки краёв без предсказания ID на BOS
+
+def make_c1_bars(n=22):
+    """Ряд для C1: история, BOS вверх на 10 (без предсказания ID и без
+    контактов на BOS), верх 112/11, активация 13 с касанием низа,
+    расширения тени 14 и 16 (верх) и 17 (низ).
+
+    C1.3: минимум бара 4 равен 95 — согласован с эпизодом EPISODE
+    (extreme_idx=4, цена 95) и контактом L4 (95): касание на этой свече
+    действительно возможно (раньше было 99.5 при цене 95)."""
+    out = []
+    for i in range(n):
+        if i == 4:
+            o, h, l, c = D("100"), D("103"), D("95"), D("102")
+        elif i <= 9:
+            o, h, l, c = D("100"), D("103"), D("99.5"), D("102")
+        elif i == 10:
+            o, h, l, c = D("102"), D("110"), D("101.5"), D("109")
+        elif i == 11:
+            o, h, l, c = D("109"), D("112"), D("95"), D("111")
+        elif i == 12:
+            o, h, l, c = D("111"), D("111"), D("106"), D("111")
+        elif i == 13:
+            o, h, l, c = D("110"), D("111"), D("95"), D("111")
+        elif i == 14:
+            o, h, l, c = D("108"), D("115"), D("103"), D("109")
+        elif i == 15:
+            o, h, l, c = D("109"), D("114"), D("104"), D("110")
+        elif i == 16:
+            o, h, l, c = D("110"), D("116"), D("105"), D("111")
+        elif i == 17:
+            o, h, l, c = D("108"), D("110"), D("93"), D("105")
+        else:
+            o, h, l, c = D("110"), D("113"), D("107"), D("110")
+        out.append(rz.Bar(symbol="BTC/USDT", tf=rz.TF.H1, idx=BASE_IDX + i,
+                          open_ts=BASE + timedelta(hours=i),
+                          o=o, h=h, l=l, c=c, v=D("10"),
+                          present_15m=4))
+    return out
+
+
+def _c1_contact(bars, edge, obj, exc_i, price):
+    b = bars[exc_i]
+    return rz.range_engine.EdgeContact(
+        edge=edge, object_id=obj, extreme_idx=b.idx,
+        known_utc=b.open_ts, touch_utc=b.open_ts,
+        touch_price=D(price))
+
+
+def c1_contacts(bars, h11_at=11):
+    """Контакты краёв только по доступности: L4/H11 на 11 (H11 можно
+    сдвинуть), H14 на 14, устаревший H11 на 15 (не затирает H14), H16 на
+    16, L17 на 17."""
+    out = {
+        bars[11].idx: (_c1_contact(bars, "low", "L4", 4, "95"),
+                       _c1_contact(bars, "high", "H11", 11, "112")),
+        bars[14].idx: (_c1_contact(bars, "high", "H14", 14, "115"),),
+        bars[15].idx: (_c1_contact(bars, "high", "H11", 11, "112"),),
+        bars[16].idx: (_c1_contact(bars, "high", "H16", 16, "116"),),
+        bars[17].idx: (_c1_contact(bars, "low", "L17", 17, "93"),),
+    }
+    if h11_at != 11:
+        out[bars[11].idx] = (_c1_contact(bars, "low", "L4", 4, "95"),)
+        out[bars[h11_at].idx] = out.get(bars[h11_at].idx, ()) + (
+            _c1_contact(bars, "high", "H11", 11, "112"),)
+    return out
+
+
+def run_c1(seq, contacts):
+    """Проход без предсказания ID на BOS: BOS на 10 без левых ссылок и
+    без контактов; контакты краёв подаются только через edge_contacts
+    бара по доступности. Возвращает (eng, events, snaps)."""
+    eng = rz.RangeEngine(CFG, symbol="BTC/USDT", tf=rz.TF.H1,
+                         segment_id="seg", config_hash="h")
+    events, snaps = [], []
+    for i, bar in enumerate(seq):
+        if i == 10:
+            evs = eng.on_bos(bar, "up", D("108"), "tgt1", EPISODE,
+                             atr_prev=D("2"))
+        else:
+            evs = eng.on_bar(bar, edge_contacts=contacts.get(bar.idx))
+        events.extend(evs)
+        snaps.append(rz.canonical_json(eng.snapshot(bar)))
+    return eng, events, snaps
+
+
+def test_c1_links_no_id_prediction_prefix_and_expansions():
+    """C1: отдельный прогон без предсказания ID на BOS — ссылки краёв
+    принимаются через edge_contacts по доступности; реально достигаются
+    ACTIVE на 13 и WICK_EXPANSION на 14/16/17. Каждый префикс T —
+    независимый запуск: события и снимки до T (момент перехода, индексы,
+    цены, версия, ID и публичные ссылки L4/H11 -> H14 -> H16/L17)
+    совпадают с полным рядом до того же закрытия; устаревший контакт
+    H11 на 15 не меняет снимок. Позднее поступление доказательства
+    (H11 на 12 вместо 11) не меняет прошлые снимки."""
+    bars = make_c1_bars()
+    # C1.3: согласованность фактических баров с эпизодом и контактами —
+    # минимум бара 4 совпадает с ценой эпизода и контакта L4 (касание
+    # возможно), каждый контакт опирается на фактический экстремум бара.
+    assert bars[4].l == D("95") == EPISODE[0].extreme_price
+    assert EPISODE[0].extreme_idx == bars[4].idx
+    for frm in (c1_contacts(bars), c1_contacts(bars, h11_at=12)):
+        for cs in frm.values():
+            for c in cs:
+                bi = c.extreme_idx - BASE_IDX
+                if c.edge == "low":
+                    assert c.touch_price == bars[bi].l, (c.object_id, bi)
+                else:
+                    assert c.touch_price == bars[bi].h, (c.object_id, bi)
+    contacts = c1_contacts(bars)
+    eng, events, snaps = run_c1(bars, contacts)
+    kinds = [(e.kind, e.detail, e.idx - BASE_IDX) for e in events]
+    assert ("CONTACT", "active", 13) in kinds, kinds
+    assert ("WICK_EXPANSION", "wick_high", 14) in kinds, kinds
+    assert ("WICK_EXPANSION", "wick_high", 16) in kinds, kinds
+    assert ("WICK_EXPANSION", "wick_low", 17) in kinds, kinds
+    assert eng.state is rz.RangeState.ACTIVE
+    assert eng.range_id and len(eng.range_id) == 64
+    assert eng.dr_low == D("93") and eng.low_idx == bars[17].idx
+    assert eng.dr_high == D("116") and eng.high_idx == bars[16].idx
+    assert eng.left_low_id == "L17" and eng.left_high_id == "H16"
+    assert eng.version == 4
+    # Префиксы: независимый запуск до T равен полному проходу до T.
+    for t in range(len(bars)):
+        _, pe, ps = run_c1(bars[:t + 1], contacts)
+        upto = bars[t].idx
+        assert [ev_key(e) for e in pe] == \
+            [ev_key(e) for e in events if e.idx <= upto], f"T={t}"
+        assert ps == snaps[:t + 1], f"T={t}"
+        assert all(e.idx <= upto for e in pe)
+    # Устаревший контакт H11 на 15 не меняет снимок (ссылка H14 в силе).
+    assert snaps[15] == snaps[14]
+    # Поздняя доставка H11 (на 12 вместо 11): до доставки снимки не
+    # меняются (0..10 совпадают), префиксы позднего прогона равны его
+    # полному проходу, с 12 (доставка) результат совпадает с ранним, на
+    # 13 — тот же ACTIVE.
+    late = c1_contacts(bars, h11_at=12)
+    eng_l, events_l, snaps_l = run_c1(bars, late)
+    assert snaps[:11] == snaps_l[:11]
+    assert snaps[11] != snaps_l[11]          # на 11 H11 ещё не доставлен
+    assert snaps[12:] == snaps_l[12:]
+    assert ("CONTACT", "active", 13) in [
+        (e.kind, e.detail, e.idx - BASE_IDX) for e in events_l]
+    for t in range(len(bars)):
+        _, pe, ps = run_c1(bars[:t + 1], late)
+        upto = bars[t].idx
+        assert [ev_key(e) for e in pe] == \
+            [ev_key(e) for e in events_l if e.idx <= upto], f"late T={t}"
+        assert ps == snaps_l[:t + 1], f"late T={t}"
