@@ -1,0 +1,307 @@
+{
+  "schema": 1,
+  "registered_utc": "2026-12-25",
+  "author": "Astra",
+  "checkpoint": "59da50ffe27fac2379c0909a12d05aade5d66048",
+  "scope": "synthetic_only_pending_owner_T0_data_and_ICT_parity",
+  "protocol": {
+    "calendar": "crypto_utc",
+    "execution": "M15_SL_FIRST",
+    "horizon_days": 7,
+    "exit": "TP1_THEN_BE",
+    "fade": "matched_partial_and_single",
+    "spreads": "included_once_in_round_trip",
+    "synthetic_costs": {
+      "fee_rate": 0.0005,
+      "slippage_rate": 0.0005,
+      "funding_rate_8h": 0.0001,
+      "market_type": "swap",
+      "funding_model": "continuous"
+    },
+    "split": "nearest_60_by_utc_before_labels",
+    "purge": "decision < cutoff <= exit",
+    "alpha": "0.05",
+    "adjust": "holm",
+    "alternative": "greater",
+    "checks": [
+      "n>=300",
+      "IS>0",
+      "OOS>0",
+      "weekly_t>=1.5",
+      "FADE<=0",
+      "ex_top_3>0",
+      "paired_OOS>0_and_portfolio_delta>0_for_filters",
+      "all_applicable_Holm<=0.05",
+      "data_parity_execution",
+      "review_if_abs_weekly_lag1>=0.7_or_drop_two_adjacent_nonpositive"
+    ],
+    "X2": {
+      "engulf_mode": "body_close",
+      "volume_mode": "previous",
+      "vol_mult": "1.5",
+      "spike_policy": "off",
+      "volume_kind": "base_asset"
+    }
+  },
+  "ict": {
+    "trading": {
+      "min_rr_threshold": 1.5,
+      "partial_tp_level": 0.5,
+      "partial_tp_share": 0.5,
+      "partial_tp_enabled": true
+    },
+    "max_active_signals": 5,
+    "max_portfolio_risk_pct": 3.0,
+    "risk_engine": {
+      "sl_absolute_min_pct": 0.4,
+      "sl_absolute_max_pct": 1.5,
+      "base_risk_pct": 0.6,
+      "min_risk_pct": 0.1,
+      "max_risk_pct": 2.0,
+      "sl_min_atr_multiplier": 1.5,
+      "cost_aware_sizing": true,
+      "require_positive_net_ev": false,
+      "sl_bounds_mode": "soft"
+    },
+    "pattern_engine": {
+      "ob_proximity_pct": 2.0,
+      "min_overall_quality": 0.0,
+      "min_setup_confidence": 0.0,
+      "min_components_required": 2,
+      "max_sweep_age_bars": 40,
+      "max_bos_age_bars": 10,
+      "require_bos_close_confirm": true,
+      "continuation_require_zone": false,
+      "poi_entry_enabled": true,
+      "poi_min_quality": 30
+    },
+    "double_sweep_boost_p_tp": 0.05,
+    "htf_mismatch": 0.85,
+    "cooldown_minutes": 45,
+    "tf_multiplier": 2.0,
+    "level_ttl_bars": 50,
+    "level_tolerance_pct": 0.15
+  },
+  "control": {
+    "scenario": "ICT_REVERSAL",
+    "d1_zone_aligned": false,
+    "volume_engulf_confirm": false,
+    "deviation_reclaim": false
+  },
+  "factors": {
+    "H-003": "d1_zone_aligned",
+    "H-004": "volume_engulf_confirm",
+    "H-005": "deviation_reclaim"
+  },
+  "profiles": {
+    "H-003": {
+      "scenario": "ICT_REVERSAL",
+      "d1_zone_aligned": true,
+      "volume_engulf_confirm": false,
+      "deviation_reclaim": false
+    },
+    "H-004": {
+      "scenario": "ICT_REVERSAL",
+      "d1_zone_aligned": false,
+      "volume_engulf_confirm": true,
+      "deviation_reclaim": false
+    },
+    "H-005": {
+      "scenario": "ICT_REVERSAL",
+      "d1_zone_aligned": false,
+      "volume_engulf_confirm": false,
+      "deviation_reclaim": true
+    },
+    "H-006": {
+      "scenario": "SCENARIO_DEVIATION_RECLAIM"
+    },
+    "H-007": {
+      "scenario": "SCENARIO_BREAK_AND_RETEST",
+      "retest_fill_max": "1",
+      "retest_tol_atr": "0.10"
+    },
+    "H-008": {
+      "scenario": "SCENARIO_DR_V2_CASCADE",
+      "variant": "trend",
+      "require_h002_difference": true
+    },
+    "H-009": {
+      "scenario": "SCENARIO_DR_V2_CASCADE",
+      "variant": "counter",
+      "fib_origin": "low",
+      "fib_entry": "0.6",
+      "counter_tp": "parent_mid"
+    }
+  },
+  "family": [
+    "H-003",
+    "H-004",
+    "H-005",
+    "H-006",
+    "H-007",
+    "H-008",
+    "H-009",
+    "H-003:delta",
+    "H-004:delta",
+    "H-005:delta"
+  ],
+  "VIDEO_BASELINE_V1": {
+    "primary": false,
+    "params": {
+      "session_calendar": "crypto_utc",
+      "atr_len": 14,
+      "fvg_gap_policy": "strict",
+      "impulse_atr": null,
+      "order_ttl": 4,
+      "min_stop_atr": "1",
+      "max_stop_atr": "3",
+      "cost": "execution_costs",
+      "sweep_min_atr": "0",
+      "pullback_frac": "0",
+      "sweep_return": "close",
+      "h1_stop_anchor": "sweep",
+      "zone_break_price": "close",
+      "reclaim_entry": "inside",
+      "retest_fill_max": "1",
+      "retest_tol_atr": "0.1",
+      "zone_entry": "retest_close",
+      "vol_sma_len": 20,
+      "volume_kind": "unavailable",
+      "close_third": false,
+      "min_body_ratio": "0.5",
+      "small_body": "0.25",
+      "long_wick": "0.6",
+      "spike_mult": "2",
+      "spike_policy": "off",
+      "bos_ref": "wick_close",
+      "bos_buf_atr": "0",
+      "cycle_bos_count": 1,
+      "fvg_basis": "wick",
+      "fvg_min_atr": "0.05",
+      "fvg_min_pct": "0",
+      "fractal_lr": [
+        2,
+        2
+      ],
+      "anchor_basis": "wick",
+      "equal_pivot": "strict",
+      "no_rebalance_fallback": "first_fvg",
+      "fallback_exempt": false,
+      "leg_lookback": 20,
+      "left_mode": "touch",
+      "left_interaction_tol_atr": "0",
+      "anchor_confirm": "both_pivots",
+      "extreme_tie": "last",
+      "ob_shape": "full_candle",
+      "ob_require_fvg": false,
+      "entry_fill_frac": "0",
+      "internal_lr": [
+        1,
+        1
+      ],
+      "sweep_min_frac": "0",
+      "reclaim_bars": 0,
+      "entry_mode": "h1_edge",
+      "sl_buf_atr": "0.05",
+      "confirm_ttl": 8,
+      "dr_break_mode": "immediate",
+      "both_wicks": "pause",
+      "max_dev_bars": 2,
+      "context_tf": "1d",
+      "gap_bos": "close_allowed",
+      "eq_policy": "strict",
+      "eq_band": "0.05",
+      "min_rr": "1.5",
+      "tp_mode": "boundary",
+      "partial_frac": "0.5",
+      "max_rr_cap": "6",
+      "h1_ob_basis": "full_candle",
+      "h1_ob_entry": "limit",
+      "reaction_bars": 2,
+      "test_selector": "last",
+      "anchor_event": "sweep_after_test",
+      "impulse_window": 3,
+      "pair_rule": "close_below",
+      "pair_location": "high_gt_0.5",
+      "pair_ttl": 24,
+      "fib_origin": "low",
+      "fib_entry": "0.6",
+      "require_h1_premium": true,
+      "post_sweep_fvg": "soft",
+      "post_sweep_window": 5,
+      "fvg_timing": "after",
+      "invalidation_policy": "escalate_x_plus_1",
+      "parent_contact": "fresh_only",
+      "tf_ladder": "standard",
+      "anchor_min_fill": "0",
+      "h4_bos_buf_atr": null,
+      "counter_entry": "fib_only",
+      "ob_wait": 4,
+      "counter_tp": "parent_mid",
+      "stretch_side": "missing_only",
+      "stretch_ttl": 12,
+      "stretch_exit": "expire",
+      "max_fib_depth": "0.786",
+      "fib_reaction": "hold_limit",
+      "max_dev_atr": "0.25",
+      "break_buf_atr": "0.05",
+      "max_zone_retests": 2,
+      "engulf_mode": "body_close",
+      "volume_mode": "previous",
+      "vol_mult": "1.5",
+      "detect_time_gaps": true,
+      "anchor_policy": "last_interaction_stretch",
+      "range_atr_floor_pct": "0.01",
+      "micro_stop_pct": "0.006",
+      "zone_ttl": 120,
+      "shadow_ttl_days": 7,
+      "execution_rule": "same_15m_sl_first",
+      "flip_rule": "confirmed_only",
+      "htf_min_completeness": "0.95",
+      "d1_gap_reset_bars_15m": 16,
+      "w1_gap_reset_bars_15m": 96
+    },
+    "sides": [
+      "LONG",
+      "SHORT"
+    ],
+    "tick_size": "instrument_spec[UTC]",
+    "video": [
+      "cycle and BOS",
+      "impulse FVG test and sweep",
+      "left contact at both edges",
+      "discount/premium",
+      "extreme stop and opposite edge target"
+    ],
+    "formalization": [
+      "confirmed pivots 2+2",
+      "strict sweep_after_test",
+      "first_fvg only with proven absence",
+      "H4 contact then H1",
+      "same M15 stop first",
+      "RR 1.5 is risk policy, not video"
+    ],
+    "excluded": [
+      "W1/D1 direction",
+      "counter",
+      "X-2",
+      "3R requirement",
+      "split TP",
+      "reclaim window"
+    ],
+    "ablation_overrides": {
+      "RELAX_SWEEP": {
+        "anchor_event": "sweep_or_fvg"
+      },
+      "DIRECT_LIMIT": {
+        "entry_mode": "direct"
+      },
+      "WINDOW": {
+        "dr_break_mode": "reclaim_window"
+      },
+      "HTF": {
+        "video": false
+      }
+    }
+  }
+}

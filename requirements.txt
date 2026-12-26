@@ -1,0 +1,22 @@
+aiohttp==3.9.5
+aiosqlite==0.19.0
+apscheduler==3.10.4
+ccxt==4.2.15
+feedparser>=6.0.0
+loguru==0.7.2
+numpy>=2.2.6
+pandas-ta>=0.4.0
+pandas>=2.2.0
+# parquet engine for ohlcv cache (backtest/cache_ohlcv.py df.to_parquet)
+pyarrow>=17.0.0
+
+python-dotenv==1.0.0
+python-telegram-bot==20.7
+pytz==2023.3
+sqlalchemy==2.0.23
+
+# T3.3 — rate limiting
+aiolimiter>=1.1
+
+# T3.4 — Prometheus metrics
+prometheus_client>=0.20
